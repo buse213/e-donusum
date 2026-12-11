@@ -1,0 +1,50 @@
+@host = http://127.0.0.1:4004/edoc
+
+### 1) Yeni taslak belge oluştur (ayse)
+# @name draft
+POST {{host}}/Documents
+Authorization: Basic ayse:
+Content-Type: application/json
+
+{
+  "issueDate": "2026-12-11",
+  "partner_ID": "b0000000-0000-0000-0000-000000000002",
+  "note": "Test faturası",
+  "items": [
+    { "description": "Günlük süt 1 L", "quantity": 100, "unit_code": "LTR", "unitPrice": 32.90, "vatRate": 1 },
+    { "description": "Danışmanlık", "quantity": 2, "unit_code": "HUR", "unitPrice": 1500, "discountRate": 10, "vatRate": 20 }
+  ]
+}
+
+### 2) Taslağı kaydet -> tutarlar hesaplanır
+POST {{host}}/Documents(ID={{draft.response.body.$.ID}},IsActiveEntity=false)/DocumentService.draftActivate
+Authorization: Basic ayse:
+Content-Type: application/json
+
+{}
+
+### 3) Sonuç: ödenecek 6.562,90 olmalı
+GET {{host}}/Documents(ID={{draft.response.body.$.ID}},IsActiveEntity=true)?$expand=items,taxBreakdown,history
+Authorization: Basic ayse:
+
+### 4) Hatalı VKN ile muhatap taslağı
+# @name badPartner
+POST {{host}}/BusinessPartners
+Authorization: Basic ayse:
+Content-Type: application/json
+
+{ "name": "Hatalı Firma", "taxNumber": "1234567891" }
+
+### 5) Kaydetmeye çalış -> "VKN kontrol basamağı hatalı"
+POST {{host}}/BusinessPartners(ID={{badPartner.response.body.$.ID}},IsActiveEntity=false)/DocumentService.draftActivate
+Authorization: Basic ayse:
+Content-Type: application/json
+
+{}
+
+### 6) zeynep (Viewer) belge oluşturamaz -> 403
+POST {{host}}/Documents
+Authorization: Basic zeynep:
+Content-Type: application/json
+
+{ "issueDate": "2026-12-11" }
