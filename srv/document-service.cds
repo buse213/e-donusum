@@ -11,10 +11,16 @@ service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
     { grant: 'READ',  to: ['Viewer', 'Accountant', 'Admin'] },
     { grant: 'WRITE', to: ['Accountant', 'Admin'] }
   ])
-  entity Documents as projection on db.Documents;
+  entity Documents as projection on db.Documents {
+    *,
+    partner : redirected to PartnerValueHelp   // taslaksız kopyaya bağla
+  };
 
   // Belgenin alt tabloları (belgeyle birlikte düzenlenir)
-  entity DocumentItems as projection on db.DocumentItems;
+  entity DocumentItems as projection on db.DocumentItems {
+    *,
+    product : redirected to ProductValueHelp
+  };
   entity TaxSubtotals  as projection on db.TaxSubtotals;
   entity StatusHistory as projection on db.StatusHistory;
 
@@ -24,7 +30,7 @@ service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
     { grant: ['CREATE', 'UPDATE'], to: ['Accountant', 'Admin'] },
     { grant: 'DELETE',             to: 'Admin' }
   ])
-  entity BusinessPartners as projection on db.BusinessPartners;
+  entity BusinessPartners as projection on db.BusinessPartners excluding { documents };
 
   @odata.draft.enabled
   @(restrict: [
@@ -41,4 +47,13 @@ service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
   entity NumberRanges as projection on db.NumberRanges;
 
   @readonly entity UnitCodes as projection on db.UnitCodes;
+
+  // Açılır listeler için taslaksız, salt okunur kopyalar
+  @readonly @cds.redirection.target: false
+  @(requires: ['Viewer', 'Accountant', 'Admin'])
+  entity PartnerValueHelp as projection on db.BusinessPartners;
+
+  @readonly @cds.redirection.target: false
+  @(requires: ['Viewer', 'Accountant', 'Admin'])
+  entity ProductValueHelp as projection on db.Products;
 }
