@@ -1,0 +1,6 @@
+ID;name;taxNumber;taxOffice;partnerType;isEInvoiceUser;postBoxAlias;street;district;city;email;phone
+b0000000-0000-0000-0000-000000000001;Ege Yapı Malzemeleri A.Ş.;1234567890;Manisa Vergi Dairesi;Customer;true;urn:mail:defaultpk@egeyapi.example;Atatürk Bulvarı No:12;Şehzadeler;Manisa;muhasebe@egeyapi.example;0236 000 00 01
+b0000000-0000-0000-0000-000000000002;Akdeniz Gıda Ltd. Şti.;4561237896;Antalya Kurumlar VD;Customer;true;urn:mail:defaultpk@akdenizgida.example;Liman Cad. No:5;Muratpaşa;Antalya;fatura@akdenizgida.example;0242 000 00 02
+b0000000-0000-0000-0000-000000000003;Marmara Lojistik A.Ş.;7894561238;Kocaeli Vergi Dairesi;Supplier;true;urn:mail:defaultpk@marmaralojistik.example;Sanayi Sitesi 3. Blok;İzmit;Kocaeli;e-fatura@marmaralojistik.example;0262 000 00 03
+b0000000-0000-0000-0000-000000000004;Yıldız Kırtasiye;3216549878;Bornova Vergi Dairesi;Both;false;;Kazım Dirik Mah. No:44;Bornova;İzmir;yildizkirtasiye@example.com;0232 000 00 04
+b0000000-0000-0000-0000-000000000005;Ali Örnek (Şahıs);10000000146;Turgutlu Vergi Dairesi;Customer;false;;Cumhuriyet Mah. No:8;Turgutlu;Manisa;ali.ornek@example.com;0555 000 00 05

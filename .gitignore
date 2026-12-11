@@ -1,0 +1,6 @@
+node_modules/
+*.sqlite
+*.db
+.env
+gen/
+mta_archives/

@@ -1,0 +1,3 @@
+ID;documentType;direction;profile;invoiceType;status;issueDate;partner_ID;currency;ettn;note;lineExtensionAmount;allowanceTotal;taxExclusiveAmount;taxTotal;taxInclusiveAmount;payableAmount
+a0000000-0000-0000-0000-000000000001;EINVOICE;Outgoing;TICARIFATURA;SATIS;New;2026-12-08;b0000000-0000-0000-0000-000000000001;TRY;5d3c2b1a-0f9e-4d8c-b7a6-1e2f3a4b5c01;Aralık şantiye malzemesi;82340;1110;82340;16468;98808;98808
+a0000000-0000-0000-0000-000000000002;EARCHIVE;Outgoing;EARSIVFATURA;SATIS;New;2026-12-09;b0000000-0000-0000-0000-000000000004;TRY;5d3c2b1a-0f9e-4d8c-b7a6-1e2f3a4b5c02;Danışmanlık ve kırtasiye;9789.6;0;9789.6;1807.9;11597.5;11597.5

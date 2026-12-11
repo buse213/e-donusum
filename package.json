@@ -1,0 +1,29 @@
+{
+  "name": "e-donusum",
+  "version": "0.1.0",
+  "description": "e-Dönüşüm Merkezi: e-Fatura, e-İrsaliye ve e-Mutabakat (SAP CAP)",
+  "private": true,
+  "dependencies": {
+    "@sap/cds": "^9"
+  },
+  "devDependencies": {
+    "@cap-js/sqlite": "^2"
+  },
+  "scripts": {
+    "start": "cds-serve",
+    "watch": "cds watch",
+    "test": "node --test"
+  },
+  "cds": {
+    "requires": {
+      "auth": {
+        "kind": "mocked",
+        "users": {
+          "ayse":   { "roles": ["Accountant"] },
+          "mehmet": { "roles": ["Accountant", "Admin"] },
+          "zeynep": { "roles": ["Viewer"] }
+        }
+      }
+    }
+  }
+}
