@@ -35,8 +35,10 @@ module.exports = class IntegratorService extends cds.ApplicationService {
         return req.reject(400, `Belge reddedildi: ${e.message}`);
       }
 
-      // 2) Aynı ETTN ikinci kez kabul edilmez
-      if (await find(info.ettn)) return req.reject(409, `Bu ETTN daha önce gönderilmiş: ${info.ettn}`);
+      // 2) Aynı ETTN ikinci kez kabul edilmez; sadece hata almış zarf yeniden gönderilebilir
+      const prev = await find(info.ettn);
+      if (prev && prev.status !== 'Error') return req.reject(409, `Bu ETTN daha önce gönderilmiş: ${info.ettn}`);
+      if (prev) await DELETE.from(Envelopes).where({ ID: prev.ID });
 
       // 3) Zarfı kaydet
       const ID = cds.utils.uuid();

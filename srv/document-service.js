@@ -13,6 +13,16 @@ const nowTR = () => {
   return { date, time };
 };
 
+// LargeBinary alan veritabanından Buffer ya da stream olarak gelebilir: metne çevir
+const toText = async (v) => {
+  if (v == null) return null;
+  if (typeof v === 'string') return v;
+  if (Buffer.isBuffer(v)) return v.toString('utf8');
+  const chunks = [];
+  for await (const c of v) chunks.push(Buffer.from(c));
+  return Buffer.concat(chunks).toString('utf8');
+};
+
 module.exports = class DocumentService extends cds.ApplicationService {
   init() {
     const { Documents, BusinessPartners } = this.entities;
@@ -56,7 +66,7 @@ module.exports = class DocumentService extends cds.ApplicationService {
       // Bu alanları yalnızca sistem doldurur; istemciden gelen değerleri yok say
       Object.assign(d, {
         status: 'New', documentNo: null, xmlContent: null, issuedAt: null,
-        deliveredAt: null, statusReason: null, direction: 'Outgoing'
+        deliveredAt: null, statusReason: null, envelopeId: null, direction: 'Outgoing'
       });
 
       if (!d.partner_ID) return req.error(400, 'Muhatap seçilmeli', 'partner_ID');
@@ -101,9 +111,9 @@ module.exports = class DocumentService extends cds.ApplicationService {
 
     // ================= DURUM DEĞİŞİKLİĞİ: tek giriş noktası =================
     // Belgeyi kilitler, durum makinesine sorar, durumu günceller ve geçmişe yazar.
-    // "prepare" verilirse geçişten sonra, kaydetmeden önce çalışır ve
-    // güncellenecek ek alanları döner (ör. belge numarası, XML).
-    const changeStatus = async (req, event, { reason, message, prepare } = {}) => {
+    // "prepare": geçişten sonra, kaydetmeden önce çalışır; güncellenecek ek alanları döner.
+    // "at": olayın gerçekleştiği an (ör. alıcının cevap verdiği zaman)
+    const changeStatus = async (req, event, { reason, message, prepare, at } = {}) => {
       const { ID } = req.params[0];
       const db = cds.entities('edonusum');
 
@@ -116,7 +126,7 @@ module.exports = class DocumentService extends cds.ApplicationService {
 
       let to;
       try {
-        to = transition(doc, event, { reason });
+        to = transition(doc, event, { reason, now: at ? new Date(at) : undefined });
       } catch (e) {
         return req.reject(409, e.message);
       }
@@ -185,6 +195,101 @@ module.exports = class DocumentService extends cds.ApplicationService {
     this.on('cancelDocument', Documents, (req) => changeStatus(req, 'cancel', {
       reason: req.data.reason,
       message: `İptal edildi: ${req.data.reason ?? ''}`.trim()
+    }));
+
+    // ================= ENTEGRATÖR =================
+    const integrator = () => cds.connect.to('IntegratorService');
+
+    // Gönder: Queued -> Sent (başarılı) veya Failed (entegratör reddetti)
+    this.on('submit', Documents, async (req) => {
+      const { ID } = req.params[0];
+      const db = cds.entities('edonusum');
+      const doc = await SELECT.one.from(db.Documents).columns('status', 'documentType', 'profile').where({ ID });
+      if (!doc) return req.reject(404, 'Belge bulunamadı');
+      try { transition(doc, 'send'); } catch (e) { return req.reject(409, e.message); }
+
+      const row = await SELECT.one.from(db.Documents).columns('xmlContent').where({ ID });
+      const xml = await toText(row?.xmlContent);
+      if (!xml) return req.reject(409, 'Belgenin XML\'i yok');
+
+      let result;
+      try {
+        result = await (await integrator()).send('sendDocument', { xml });
+      } catch (e) {
+        // Entegratör belgeyi reddetti: belge "Failed" olur, sebebi saklanır
+        return changeStatus(req, 'fail', { reason: e.message, message: `Gönderim reddedildi: ${e.message}` });
+      }
+
+      return changeStatus(req, 'send', {
+        message: `Entegratöre iletildi (zarf ${result.envelopeId})`,
+        prepare: () => ({ envelopeId: result.envelopeId })
+      });
+    });
+
+    // Durumu sorgula: entegratördeki durumu bizim durum makinemize aktar
+    this.on('refreshStatus', Documents, async (req) => {
+      const { ID } = req.params[0];
+      const db = cds.entities('edonusum');
+      const doc = await SELECT.one.from(db.Documents)
+        .columns('status', 'ettn', 'profile', 'documentType', 'deliveredAt').where({ ID });
+      if (!doc) return req.reject(404, 'Belge bulunamadı');
+      if (!['Sent', 'Delivered'].includes(doc.status))
+        return req.reject(409, `"${doc.status}" durumundaki belgenin durumu sorgulanamaz`);
+
+      let st;
+      try {
+        st = await (await integrator()).send('getStatus', { ettn: doc.ettn });
+      } catch (e) {
+        return req.reject(502, `Entegratöre ulaşılamadı: ${e.message}`);
+      }
+
+      // 1) Gönderildi -> teslim edildi / hata
+      if (doc.status === 'Sent') {
+        if (st.status === 'Error')
+          return changeStatus(req, 'fail', { reason: st.errorMessage, message: `Teslim edilemedi: ${st.errorMessage}` });
+        if (st.status !== 'Delivered') {
+          req.info('Belge henüz alıcıya teslim edilmedi');
+          return this.read(Documents, { ID, IsActiveEntity: true });
+        }
+        await changeStatus(req, 'deliver', {
+          message: 'Alıcıya teslim edildi',
+          prepare: () => ({ deliveredAt: st.deliveredAt })
+        });
+        Object.assign(doc, { status: 'Delivered', deliveredAt: st.deliveredAt });
+      }
+
+      // 2) Teslim edildi -> alıcının cevabı (sadece TICARIFATURA)
+      if (doc.status === 'Delivered' && doc.profile === 'TICARIFATURA') {
+        if (st.responseCode) {
+          const event = st.responseCode === 'Accepted' ? 'accept' : 'reject';
+          // Cevap süresi, cevabın VERİLDİĞİ ana göre kontrol edilir (sorgulandığı ana göre değil)
+          let inTime = true;
+          try { transition(doc, event, { reason: st.responseReason || '-', now: new Date(st.respondedAt) }); }
+          catch { inTime = false; }
+          if (inTime) {
+            return changeStatus(req, event, {
+              at: st.respondedAt,
+              reason: event === 'reject' ? st.responseReason : undefined,
+              message: event === 'accept' ? 'Alıcı faturayı kabul etti' : `Alıcı faturayı reddetti: ${st.responseReason}`
+            });
+          }
+        }
+        // Cevap yok (veya süre dışında geldi): 8 gün dolduysa kabul edilmiş sayılır
+        try {
+          transition(doc, 'autoAccept');
+          return changeStatus(req, 'autoAccept', { message: '8 gün içinde cevap verilmedi, kabul edilmiş sayıldı' });
+        } catch {
+          req.info('Alıcı henüz cevap vermedi');
+        }
+      }
+
+      return this.read(Documents, { ID, IsActiveEntity: true });
+    });
+
+    // Yeniden dene: Failed -> Queued
+    this.on('retry', Documents, (req) => changeStatus(req, 'retry', {
+      message: 'Yeniden gönderim için kuyruğa alındı',
+      prepare: () => ({ statusReason: null, envelopeId: null })
     }));
 
     return super.init();

@@ -108,7 +108,8 @@ entity Documents : cuid, managed {
   note           : String(500);
   issuedAt       : Timestamp;      // Kesilme zamanı
   deliveredAt    : Timestamp;      // Alıcıya teslim zamanı (kabul/red süresi buradan başlar)
-  statusReason   : String(500);    // Son iptal/red gerekçesi
+  statusReason   : String(500);    // Son iptal/red/hata açıklaması
+  envelopeId     : UUID;           // Entegratördeki zarf numarası
 
   // Üretilen UBL-TR XML: dosya (stream) olarak sunulur, tarayıcıda açılır
   xmlContent     : LargeBinary

@@ -34,6 +34,7 @@ annotate srv.Documents with {
   issuedAt            @title: 'Kesilme Zamanı'     @Common.FieldControl: #ReadOnly;
   deliveredAt         @title: 'Teslim Zamanı'      @Common.FieldControl: #ReadOnly;
   statusReason        @title: 'Durum Açıklaması'   @Common.FieldControl: #ReadOnly;
+  envelopeId          @title: 'Zarf No'            @Common.FieldControl: #ReadOnly;
   xmlContent          @title: 'UBL-TR XML'         @Common.FieldControl: #ReadOnly;
   despatchDate        @title: 'Sevk Tarihi';
   plateNumber         @title: 'Araç Plakası';
@@ -59,6 +60,9 @@ annotate srv.Documents with @(
 
   UI.LineItem: [
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue',          Label: 'Belgeyi Kes' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.submit',         Label: 'Gönder' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.refreshStatus',  Label: 'Durumu Sorgula' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.retry',          Label: 'Yeniden Dene' },
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.cancelDocument', Label: 'İptal Et' },
     { Value: documentNo },
     { Value: documentType },
@@ -80,6 +84,9 @@ annotate srv.Documents with @(
   // Detay sayfasının sağ üstündeki butonlar
   UI.Identification: [
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue',          Label: 'Belgeyi Kes' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.submit',         Label: 'Gönder' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.refreshStatus',  Label: 'Durumu Sorgula' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.retry',          Label: 'Yeniden Dene' },
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.cancelDocument', Label: 'İptal Et' }
   ],
 
@@ -101,6 +108,7 @@ annotate srv.Documents with @(
     { Value: deliveredAt },
     { Value: status },
     { Value: statusReason },
+    { Value: envelopeId },
     { Value: direction }
   ]},
   UI.FieldGroup #Despatch: { Data: [
@@ -133,14 +141,13 @@ annotate srv.Documents with @(
 );
 
 // ===== DURUM BUTONLARI =====
+// OperationAvailable sadece butonu açıp kapatır; asıl kontrol sunucudaki durum makinesinde.
 annotate srv.Documents actions {
   @(
-    // Sadece kaydedilmiş (taslak olmayan) ve "New" durumundaki belgede aktif
     Core.OperationAvailable: { $edmJson: { $And: [
       { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
       { $Eq: [ { $Path: 'in/status' }, 'New' ] }
     ]}},
-    // Butondan sonra ekranda yenilenecekler
     Common.SideEffects: {
       TargetProperties: [ 'in/status', 'in/documentNo', 'in/issuedAt' ],
       TargetEntities  : [ 'in/history' ]
@@ -150,7 +157,6 @@ annotate srv.Documents actions {
 
   @(
     // İptal: New / Queued / Failed her zaman; Sent / Delivered sadece e-Arşiv'de
-    // (asıl kontrol sunucuda, durum makinesinde; bu sadece butonu gri yapar)
     Core.OperationAvailable: { $edmJson: { $And: [
       { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
       { $Or: [
@@ -172,6 +178,45 @@ annotate srv.Documents actions {
     }
   )
   cancelDocument(reason @title: 'İptal Gerekçesi' @UI.MultiLineText);
+
+  @(
+    Core.OperationAvailable: { $edmJson: { $And: [
+      { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
+      { $Eq: [ { $Path: 'in/status' }, 'Queued' ] }
+    ]}},
+    Common.SideEffects: {
+      TargetProperties: [ 'in/status', 'in/statusReason', 'in/envelopeId' ],
+      TargetEntities  : [ 'in/history' ]
+    }
+  )
+  submit;
+
+  @(
+    Core.OperationAvailable: { $edmJson: { $And: [
+      { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
+      { $Or: [
+        { $Eq: [ { $Path: 'in/status' }, 'Sent' ] },
+        { $Eq: [ { $Path: 'in/status' }, 'Delivered' ] }
+      ]}
+    ]}},
+    Common.SideEffects: {
+      TargetProperties: [ 'in/status', 'in/statusReason', 'in/deliveredAt' ],
+      TargetEntities  : [ 'in/history' ]
+    }
+  )
+  refreshStatus;
+
+  @(
+    Core.OperationAvailable: { $edmJson: { $And: [
+      { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
+      { $Eq: [ { $Path: 'in/status' }, 'Failed' ] }
+    ]}},
+    Common.SideEffects: {
+      TargetProperties: [ 'in/status', 'in/statusReason', 'in/envelopeId' ],
+      TargetEntities  : [ 'in/history' ]
+    }
+  )
+  retry;
 };
 
 // ===== KALEMLER =====
