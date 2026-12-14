@@ -107,6 +107,8 @@ entity Documents : cuid, managed {
   exchangeRate   : Decimal(12, 6) default 1;
   note           : String(500);
   issuedAt       : Timestamp;      // Kesilme zamanı
+  deliveredAt    : Timestamp;      // Alıcıya teslim zamanı (kabul/red süresi buradan başlar)
+  statusReason   : String(500);    // Son iptal/red gerekçesi
 
   // Üretilen UBL-TR XML: dosya (stream) olarak sunulur, tarayıcıda açılır
   xmlContent     : LargeBinary

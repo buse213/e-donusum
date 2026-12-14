@@ -3,6 +3,7 @@ const { calcDocument } = require('./lib/totals');
 const { validateTaxId } = require('./lib/tax-id');
 const { formatDocumentNo } = require('./lib/numbering');
 const { buildInvoiceXml } = require('./lib/ubl-builder');
+const { transition } = require('./lib/status-machine');
 
 // Türkiye saatiyle bugünün tarihi (YYYY-MM-DD) ve saat (SS:DD:ss)
 const nowTR = () => {
@@ -53,7 +54,10 @@ module.exports = class DocumentService extends cds.ApplicationService {
       const d = req.data;
 
       // Bu alanları yalnızca sistem doldurur; istemciden gelen değerleri yok say
-      Object.assign(d, { status: 'New', documentNo: null, xmlContent: null, issuedAt: null, direction: 'Outgoing' });
+      Object.assign(d, {
+        status: 'New', documentNo: null, xmlContent: null, issuedAt: null,
+        deliveredAt: null, statusReason: null, direction: 'Outgoing'
+      });
 
       if (!d.partner_ID) return req.error(400, 'Muhatap seçilmeli', 'partner_ID');
       if (!d.items?.length) return req.error(400, 'Belgede en az bir kalem olmalı', 'items');
@@ -95,72 +99,93 @@ module.exports = class DocumentService extends cds.ApplicationService {
         d.history = [{ fromStatus: null, toStatus: 'New', message: `Belge oluşturuldu (${partner.name})` }];
     });
 
-    // ================= BELGEYİ KES =================
-
-    this.on('issue', Documents, async (req) => {
+    // ================= DURUM DEĞİŞİKLİĞİ: tek giriş noktası =================
+    // Belgeyi kilitler, durum makinesine sorar, durumu günceller ve geçmişe yazar.
+    // "prepare" verilirse geçişten sonra, kaydetmeden önce çalışır ve
+    // güncellenecek ek alanları döner (ör. belge numarası, XML).
+    const changeStatus = async (req, event, { reason, message, prepare } = {}) => {
       const { ID } = req.params[0];
       const db = cds.entities('edonusum');
 
-      // 1) Belgeyi kilitleyerek oku: aynı anda iki kişi kesemesin
       const doc = await SELECT.one.from(db.Documents).where({ ID }).forUpdate();
       if (!doc) return req.reject(404, 'Belge bulunamadı');
-      if (doc.status !== 'New')
-        return req.reject(409, `Belge zaten kesilmiş (${doc.documentNo}, durum: ${doc.status})`);
 
-      // 2) Biri düzenliyorsa (açık taslak varsa) kesilemez
+      // Biri düzenliyorsa (açık taslak varsa) durum değiştirilemez
       const draft = await SELECT.one.from(Documents.drafts).columns('ID').where({ ID });
       if (draft) return req.reject(409, 'Belge şu an düzenleniyor; önce taslağı kaydedin veya atın');
 
-      // 3) İleri tarihli belge kesilemez
-      const { date, time } = nowTR();
-      if (doc.issueDate > date) return req.reject(400, `Belge tarihi (${doc.issueDate}) bugünden sonra olamaz`);
-
-      if (doc.documentType === 'EDESPATCH')
-        return req.reject(501, 'İrsaliye XML üretimi henüz eklenmedi');
-
-      // 4) Numara serisini KİLİTLEYEREK oku ve bir artır (race condition'a karşı)
-      const year = Number(doc.issueDate.slice(0, 4));
-      const range = await SELECT.one.from(db.NumberRanges)
-        .where({ documentType: doc.documentType, year }).forUpdate();
-      if (!range) return req.reject(400, `${doc.documentType} için ${year} yılı numara serisi tanımlı değil`);
-
-      const seq = range.lastNumber + 1;
-      let documentNo;
+      let to;
       try {
-        documentNo = formatDocumentNo(range.prefix, year, seq);
+        to = transition(doc, event, { reason });
       } catch (e) {
-        return req.reject(400, e.message);
+        return req.reject(409, e.message);
       }
 
-      // 5) XML üret
-      const [items, taxBreakdown, partner] = await Promise.all([
-        SELECT.from(db.DocumentItems).where({ document_ID: ID }),
-        SELECT.from(db.TaxSubtotals).where({ document_ID: ID }),
-        SELECT.one.from(db.BusinessPartners).where({ ID: doc.partner_ID })
-      ]);
-      const company = cds.env.edonusum?.company;
-      if (!company) return req.reject(500, 'Firma bilgileri (cds.edonusum.company) tanımlı değil');
+      // req.reject hata fırlatır: işlem durur, transaction geri alınır
+      const extra = prepare ? await prepare(doc, db) : {};
 
-      let xml;
-      try {
-        xml = buildInvoiceXml({ ...doc, documentNo, items, taxBreakdown }, company, partner, { issueTime: time });
-      } catch (e) {
-        return req.reject(400, `XML üretilemedi: ${e.message}`);
-      }
-
-      // 6) Hepsini aynı işlemde (transaction) kaydet
-      await UPDATE(db.NumberRanges, range.ID).with({ lastNumber: seq });
       await UPDATE(db.Documents, ID).with({
-        documentNo, status: 'Queued', xmlContent: Buffer.from(xml, 'utf8'), issuedAt: new Date().toISOString()
+        status: to,
+        ...(reason ? { statusReason: reason } : {}),
+        ...extra
       });
       await INSERT.into(db.StatusHistory).entries({
-        document_ID: ID, fromStatus: 'New', toStatus: 'Queued',
-        message: `${documentNo} numarasıyla kesildi, gönderim kuyruğuna alındı`
+        document_ID: ID, fromStatus: doc.status, toStatus: to,
+        message: typeof message === 'function' ? message({ ...doc, ...extra }) : message
       });
 
-      req.info(`${documentNo} numaralı belge kesildi`);
       return this.read(Documents, { ID, IsActiveEntity: true });
-    });
+    };
+
+    // ================= BELGEYİ KES: numara ver, XML üret =================
+    this.on('issue', Documents, (req) => changeStatus(req, 'issue', {
+      message: (d) => `${d.documentNo} numarasıyla kesildi, gönderim kuyruğuna alındı`,
+
+      prepare: async (doc, db) => {
+        const { date, time } = nowTR();
+        if (doc.issueDate > date)
+          return req.reject(400, `Belge tarihi (${doc.issueDate}) bugünden sonra olamaz`);
+        if (doc.documentType === 'EDESPATCH')
+          return req.reject(501, 'İrsaliye XML üretimi henüz eklenmedi');
+
+        // Numara serisini KİLİTLEYEREK oku ve bir artır (race condition'a karşı)
+        const year = Number(doc.issueDate.slice(0, 4));
+        const range = await SELECT.one.from(db.NumberRanges)
+          .where({ documentType: doc.documentType, year }).forUpdate();
+        if (!range) return req.reject(400, `${doc.documentType} için ${year} yılı numara serisi tanımlı değil`);
+
+        let documentNo;
+        try {
+          documentNo = formatDocumentNo(range.prefix, year, range.lastNumber + 1);
+        } catch (e) {
+          return req.reject(400, e.message);
+        }
+
+        const [items, taxBreakdown, partner] = await Promise.all([
+          SELECT.from(db.DocumentItems).where({ document_ID: doc.ID }),
+          SELECT.from(db.TaxSubtotals).where({ document_ID: doc.ID }),
+          SELECT.one.from(db.BusinessPartners).where({ ID: doc.partner_ID })
+        ]);
+        const company = cds.env.edonusum?.company;
+        if (!company) return req.reject(500, 'Firma bilgileri (cds.edonusum.company) tanımlı değil');
+
+        let xml;
+        try {
+          xml = buildInvoiceXml({ ...doc, documentNo, items, taxBreakdown }, company, partner, { issueTime: time });
+        } catch (e) {
+          return req.reject(400, `XML üretilemedi: ${e.message}`);
+        }
+
+        await UPDATE(db.NumberRanges, range.ID).with({ lastNumber: range.lastNumber + 1 });
+        return { documentNo, xmlContent: Buffer.from(xml, 'utf8'), issuedAt: new Date().toISOString() };
+      }
+    }));
+
+    // ================= İPTAL =================
+    this.on('cancelDocument', Documents, (req) => changeStatus(req, 'cancel', {
+      reason: req.data.reason,
+      message: `İptal edildi: ${req.data.reason ?? ''}`.trim()
+    }));
 
     return super.init();
   }

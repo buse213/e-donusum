@@ -2,7 +2,7 @@ using { edonusum as db } from '../db/schema';
 
 // Roller:
 //   Viewer     : her şeyi görür
-//   Accountant : belge ve muhatap oluşturur/düzenler, belge keser
+//   Accountant : belge ve muhatap oluşturur/düzenler, belge keser ve iptal eder
 //   Admin      : ek olarak kayıt siler, numara serilerini yönetir
 service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
 
@@ -10,7 +10,7 @@ service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
   @(restrict: [
     { grant: 'READ',  to: ['Viewer', 'Accountant', 'Admin'] },
     { grant: 'WRITE', to: ['Accountant', 'Admin'] },
-    { grant: 'issue', to: ['Accountant', 'Admin'] }
+    { grant: ['issue', 'cancelDocument'], to: ['Accountant', 'Admin'] }
   ])
   entity Documents as projection on db.Documents {
     *,
@@ -18,6 +18,8 @@ service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
   } actions {
     // Belgeyi kes: numara ver, UBL-TR XML üret, gönderim kuyruğuna al
     action issue() returns Documents;
+    // Belgeyi iptal et (gerekçe zorunlu)
+    action cancelDocument(reason : String) returns Documents;
   };
 
   // Belgenin alt tabloları (belgeyle birlikte düzenlenir)

@@ -32,6 +32,8 @@ annotate srv.Documents with {
   exchangeRate        @title: 'Döviz Kuru';
   note                @title: 'Not'                @UI.MultiLineText;
   issuedAt            @title: 'Kesilme Zamanı'     @Common.FieldControl: #ReadOnly;
+  deliveredAt         @title: 'Teslim Zamanı'      @Common.FieldControl: #ReadOnly;
+  statusReason        @title: 'Durum Açıklaması'   @Common.FieldControl: #ReadOnly;
   xmlContent          @title: 'UBL-TR XML'         @Common.FieldControl: #ReadOnly;
   despatchDate        @title: 'Sevk Tarihi';
   plateNumber         @title: 'Araç Plakası';
@@ -56,7 +58,8 @@ annotate srv.Documents with @(
   UI.SelectionFields: [ documentType, status, partner_ID, issueDate ],
 
   UI.LineItem: [
-    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue', Label: 'Belgeyi Kes' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue',          Label: 'Belgeyi Kes' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.cancelDocument', Label: 'İptal Et' },
     { Value: documentNo },
     { Value: documentType },
     { Value: partner_ID },
@@ -74,9 +77,10 @@ annotate srv.Documents with @(
   UI.DataPoint #payable: { Value: payableAmount, Title: 'Ödenecek Tutar' },
   UI.DataPoint #status:  { Value: status,        Title: 'Durum' },
 
-  // Detay sayfasının sağ üstündeki buton
+  // Detay sayfasının sağ üstündeki butonlar
   UI.Identification: [
-    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue', Label: 'Belgeyi Kes' }
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue',          Label: 'Belgeyi Kes' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.cancelDocument', Label: 'İptal Et' }
   ],
 
   UI.FieldGroup #General: { Data: [
@@ -94,7 +98,9 @@ annotate srv.Documents with @(
     { Value: ettn },
     { Value: issuedAt },
     { Value: xmlContent },
+    { Value: deliveredAt },
     { Value: status },
+    { Value: statusReason },
     { Value: direction }
   ]},
   UI.FieldGroup #Despatch: { Data: [
@@ -126,7 +132,7 @@ annotate srv.Documents with @(
   ]
 );
 
-// ===== BELGEYİ KES butonu =====
+// ===== DURUM BUTONLARI =====
 annotate srv.Documents actions {
   @(
     // Sadece kaydedilmiş (taslak olmayan) ve "New" durumundaki belgede aktif
@@ -141,6 +147,31 @@ annotate srv.Documents actions {
     }
   )
   issue;
+
+  @(
+    // İptal: New / Queued / Failed her zaman; Sent / Delivered sadece e-Arşiv'de
+    // (asıl kontrol sunucuda, durum makinesinde; bu sadece butonu gri yapar)
+    Core.OperationAvailable: { $edmJson: { $And: [
+      { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
+      { $Or: [
+        { $Eq: [ { $Path: 'in/status' }, 'New' ] },
+        { $Eq: [ { $Path: 'in/status' }, 'Queued' ] },
+        { $Eq: [ { $Path: 'in/status' }, 'Failed' ] },
+        { $And: [
+          { $Eq: [ { $Path: 'in/documentType' }, 'EARCHIVE' ] },
+          { $Or: [
+            { $Eq: [ { $Path: 'in/status' }, 'Sent' ] },
+            { $Eq: [ { $Path: 'in/status' }, 'Delivered' ] }
+          ]}
+        ]}
+      ]}
+    ]}},
+    Common.SideEffects: {
+      TargetProperties: [ 'in/status', 'in/statusReason' ],
+      TargetEntities  : [ 'in/history' ]
+    }
+  )
+  cancelDocument(reason @title: 'İptal Gerekçesi' @UI.MultiLineText);
 };
 
 // ===== KALEMLER =====
