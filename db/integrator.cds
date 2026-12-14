@@ -39,3 +39,18 @@ entity Inbox : cuid {
   respondedAt    : Timestamp;
   xml            : LargeString;
 }
+
+// Mutabakat mektupları: gönderen firma -> muhatap
+entity ReconLetters : cuid {
+  senderTaxId   : String(11);
+  receiverTaxId : String(11);
+  asOfDate      : Date;
+  balance       : Decimal(15, 2);   // gönderenin gözünden (pozitif: muhatap borçlu)
+  letterText    : String(1000);
+  receivedAt    : Timestamp;
+  responseCode  : String(10) enum { Agreed; Disagreed; };   // muhatabın cevabı
+  partnerAmount : Decimal(15, 2);   // muhatabın kendi kayıtlarındaki tutar
+  partnerSide   : String(10) enum { Debtor; Creditor; };    // muhatap: borçluyuz / alacaklıyız
+  note          : String(500);      // itiraz açıklaması
+  respondedAt   : Timestamp;
+}

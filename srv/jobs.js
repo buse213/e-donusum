@@ -7,9 +7,10 @@
  *   3) Geçici hata alan ve zamanı gelen belgeleri yeniden kuyruğa alır
  *   4) Entegratördeki yeni gelen faturaları çeker
  *   5) 8 gün içinde cevaplanmayan gelen TICARIFATURA'ları kabul edilmiş sayar
+ *   6) Gönderilmiş mutabakatların cevabını sorgular
  *
  * İşler, kullanıcının bastığı butonlarla AYNI action'ları çağırır.
- * Böylece iş kuralları tek yerde kalır; zamanlayıcı sadece "ne zaman" sorusunu cevaplar.
+ * Böylece iş kuralları tek yerde kalır; zamanlayıcı sadece "kim, ne zaman" sorusunu cevaplar.
  */
 const cds = require('@sap/cds');
 const LOG = cds.log('jobs');
@@ -19,21 +20,20 @@ const SYSTEM = new cds.User({ id: 'system', roles: ['Admin'] });
 
 const config = () => ({ enabled: true, intervalMs: 3000, ...(cds.env.edonusum?.jobs || {}) });
 
-// Her belge AYRI bir işlemde (transaction) işlenir: biri hata alırsa diğerleri etkilenmez
-async function call(srv, event, doc) {
+// Her kayıt AYRI bir işlemde (transaction) işlenir: biri hata alırsa diğerleri etkilenmez
+async function callOn(srv, entity, params, event, label) {
   try {
-    await srv.tx({ user: SYSTEM }, (tx) => tx.send({
-      event,
-      entity: srv.entities.Documents,
-      params: [{ ID: doc.ID, IsActiveEntity: true }],
-      data: {}
-    }));
+    await srv.tx({ user: SYSTEM }, (tx) => tx.send({ event, entity, params, data: {} }));
     return true;
   } catch (e) {
-    LOG.warn(`${doc.documentNo ?? doc.ID} / ${event}: ${e.message}`);
+    LOG.warn(`${label} / ${event}: ${e.message}`);
     return false;
   }
 }
+
+// Belgeler taslaklı: anahtar ID + IsActiveEntity
+const call = (srv, event, doc) => callOn(srv, srv.entities.Documents,
+  [{ ID: doc.ID, IsActiveEntity: true }], event, doc.documentNo ?? doc.ID);
 
 async function runOnce() {
   const { Documents } = cds.entities('edonusum');
@@ -68,6 +68,13 @@ async function runOnce() {
   const overdue = await SELECT.from(Documents).columns(cols)
     .where`direction = 'Incoming' and status = 'Delivered' and profile = 'TICARIFATURA' and deliveredAt < ${deadline}`;
   for (const d of overdue) if (await call(srv, 'acceptIncoming', d)) LOG.info(`${d.documentNo} otomatik kabul edildi`);
+
+  // 6) Gönderilmiş mutabakatların cevabını sorgula
+  const { Reconciliations } = cds.entities('edonusum');
+  const recon = await cds.connect.to('ReconciliationService');
+  const sent = await SELECT.from(Reconciliations).columns('ID').where({ status: 'Sent' });
+  for (const r of sent)
+    await callOn(recon, recon.entities.Reconciliations, [{ ID: r.ID }], 'checkResponse', `Mutabakat ${r.ID}`);
 }
 
 function startJobs() {

@@ -17,7 +17,7 @@ const now = () => new Date().toISOString();
 
 module.exports = class IntegratorService extends cds.ApplicationService {
   init() {
-    const { Envelopes, Inbox } = cds.entities('integrator');
+    const { Envelopes, Inbox, ReconLetters } = cds.entities('integrator');
 
     // Ayarlar package.json'daki "cds.integrator" bölümünden gelir
     const cfg = () => ({
@@ -25,6 +25,7 @@ module.exports = class IntegratorService extends cds.ApplicationService {
       respondAfterMs: 10000,    // teslimden kaç ms sonra alıcı cevap versin
       autoRespond: true,        // TICARIFATURA'da alıcı otomatik cevap versin mi
       failReceivers: [],        // bu VKN'lere gönderimler hata alır
+      disputeReceivers: ['4561237896'],   // bu VKN'ler mutabakata itiraz eder (Akdeniz Gıda)
       ...(cds.env.integrator || {})
     });
 
@@ -60,7 +61,7 @@ module.exports = class IntegratorService extends cds.ApplicationService {
       });
       LOG.info(`${info.documentNo} alındı (zarf ${ID})`);
 
-      // 4) Teslim ASENKRON: birkaç saniye sonra, ayrı bir işlemde (cds.spawn)
+      // 4) Teslim, gerçek hayattaki gibi ASENKRON: birkaç saniye sonra, ayrı bir işlemde
       const { deliverAfterMs, respondAfterMs, autoRespond, failReceivers } = cfg();
       cds.spawn({ after: deliverAfterMs }, async () => {
         if (failReceivers.includes(info.receiverTaxId)) {
@@ -98,14 +99,12 @@ module.exports = class IntegratorService extends cds.ApplicationService {
     });
 
     // ================= GELEN FATURALAR =================
-    // Henüz çekilmemişleri ver ve "çekildi" işaretle: aynı fatura iki kez verilmez
     this.on('fetchIncoming', async () => {
       const rows = await SELECT.from(Inbox).columns('ID', 'ettn', 'receivedAt', 'xml').where({ fetched: false });
       if (rows.length) await UPDATE(Inbox).set({ fetched: true }).where({ ID: { in: rows.map((r) => r.ID) } });
       return rows.map(({ ettn, receivedAt, xml }) => ({ ettn, receivedAt, xml }));
     });
 
-    // Alıcının (bizim) kabul/red cevabı
     this.on('sendApplicationResponse', async (req) => {
       let r;
       try {
@@ -180,6 +179,77 @@ module.exports = class IntegratorService extends cds.ApplicationService {
       const past = new Date(Date.now() - Number(days) * 86400000).toISOString();
       await UPDATE(Envelopes, e.ID).with({ deliveredAt: past });
       return toResult(await find(ettn));
+    });
+
+    // ================= e-MUTABAKAT =================
+    const RCOLS = ['ID', 'responseCode', 'partnerAmount', 'partnerSide', 'note', 'respondedAt'];
+    const findLetter = (ID) => SELECT.one.from(ReconLetters).columns(RCOLS).where({ ID });
+    const toRecon = (r) => ({
+      responseCode: r.responseCode, partnerAmount: r.partnerAmount,
+      partnerSide: r.partnerSide, note: r.note, respondedAt: r.respondedAt
+    });
+
+    this.on('sendReconciliation', async (req) => {
+      const { senderTaxId, receiverTaxId, asOfDate, balance, letterText } = req.data;
+      if (!senderTaxId || !receiverTaxId || !asOfDate || balance == null)
+        return req.reject(400, 'Mutabakat mektubunda eksik bilgi var');
+      if (senderTaxId === receiverTaxId) return req.reject(400, 'Gönderen ve alıcı aynı olamaz');
+
+      const ID = cds.utils.uuid();
+      await INSERT.into(ReconLetters).entries({
+        ID, senderTaxId, receiverTaxId, asOfDate, balance, letterText, receivedAt: now()
+      });
+      LOG.info(`Mutabakat mektubu alındı: ${receiverTaxId} (${asOfDate}, ${balance})`);
+
+      // Muhatap bir süre sonra cevap verir.
+      // disputeReceivers listesindekiler itiraz eder: kendi kayıtlarında 250 TL ödeme görürler.
+      const { respondAfterMs, autoRespond, disputeReceivers } = cfg();
+      if (autoRespond) cds.spawn({ after: respondAfterMs }, async () => {
+        const r = await findLetter(ID);
+        if (r?.responseCode) return;   // bu arada elle cevap verilmiş
+        const b = Number(balance);
+        const partnerSide = b >= 0 ? 'Debtor' : 'Creditor';   // bizim alacağımız = onların borcu
+        if (disputeReceivers.includes(receiverTaxId)) {
+          const amount = Math.max(0, Math.round((Math.abs(b) - 250) * 100) / 100);
+          await UPDATE(ReconLetters, ID).with({
+            responseCode: 'Disagreed', partnerAmount: amount, partnerSide,
+            note: 'Kayıtlarımızda 250,00 TL tutarında bir ödeme görünüyor', respondedAt: now()
+          });
+          LOG.info(`Mutabakat: ${receiverTaxId} itiraz etti`);
+        } else {
+          await UPDATE(ReconLetters, ID).with({
+            responseCode: 'Agreed', partnerAmount: Math.abs(b), partnerSide, respondedAt: now()
+          });
+          LOG.info(`Mutabakat: ${receiverTaxId} mutabık`);
+        }
+      });
+
+      return { referenceId: ID };
+    });
+
+    this.on('getReconciliationStatus', async (req) => {
+      const r = await findLetter(req.data.referenceId);
+      if (!r) return req.reject(404, `Mutabakat mektubu bulunamadı: ${req.data.referenceId}`);
+      return toRecon(r);
+    });
+
+    // ================= TEST: muhatap adına mutabakat cevabı =================
+    this.on('respondReconciliation', async (req) => {
+      const { referenceId, code, amount, side, note } = req.data;
+      if (!['Agreed', 'Disagreed'].includes(code)) return req.reject(400, 'code "Agreed" veya "Disagreed" olmalı');
+      const r = await findLetter(referenceId);
+      if (!r) return req.reject(404, `Mutabakat mektubu bulunamadı: ${referenceId}`);
+      if (r.responseCode) return req.reject(409, `Bu mektuba zaten cevap verilmiş: ${r.responseCode}`);
+      if (code === 'Disagreed') {
+        if (!(Number(amount) >= 0)) return req.reject(400, 'İtirazda tutar zorunlu');
+        if (!['Debtor', 'Creditor'].includes(side)) return req.reject(400, 'side "Debtor" veya "Creditor" olmalı');
+        if (!note?.trim()) return req.reject(400, 'İtirazda açıklama zorunlu');
+      }
+      await UPDATE(ReconLetters, r.ID).with({
+        responseCode: code, partnerAmount: amount ?? null, partnerSide: side ?? null,
+        note: note ?? null, respondedAt: now()
+      });
+      return toRecon(await findLetter(referenceId));
     });
 
     return super.init();
