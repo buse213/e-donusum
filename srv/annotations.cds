@@ -31,6 +31,8 @@ annotate srv.Documents with {
   currency            @title: 'Para Birimi';
   exchangeRate        @title: 'Döviz Kuru';
   note                @title: 'Not'                @UI.MultiLineText;
+  issuedAt            @title: 'Kesilme Zamanı'     @Common.FieldControl: #ReadOnly;
+  xmlContent          @UI.Hidden;
   despatchDate        @title: 'Sevk Tarihi';
   plateNumber         @title: 'Araç Plakası';
   driverName          @title: 'Sürücü';
@@ -54,6 +56,7 @@ annotate srv.Documents with @(
   UI.SelectionFields: [ documentType, status, partner_ID, issueDate ],
 
   UI.LineItem: [
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue', Label: 'Belgeyi Kes' },
     { Value: documentNo },
     { Value: documentType },
     { Value: partner_ID },
@@ -71,6 +74,11 @@ annotate srv.Documents with @(
   UI.DataPoint #payable: { Value: payableAmount, Title: 'Ödenecek Tutar' },
   UI.DataPoint #status:  { Value: status,        Title: 'Durum' },
 
+  // Detay sayfasının sağ üstündeki buton
+  UI.Identification: [
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue', Label: 'Belgeyi Kes' }
+  ],
+
   UI.FieldGroup #General: { Data: [
     { Value: documentType },
     { Value: partner_ID },
@@ -84,6 +92,7 @@ annotate srv.Documents with @(
   UI.FieldGroup #Ids: { Data: [
     { Value: documentNo },
     { Value: ettn },
+    { Value: issuedAt },
     { Value: status },
     { Value: direction }
   ]},
@@ -115,6 +124,23 @@ annotate srv.Documents with @(
     { $Type: 'UI.ReferenceFacet', Label: 'Durum Geçmişi', Target: 'history/@UI.LineItem' }
   ]
 );
+
+// ===== BELGEYİ KES butonu =====
+annotate srv.Documents actions {
+  @(
+    // Sadece kaydedilmiş (taslak olmayan) ve "New" durumundaki belgede aktif
+    Core.OperationAvailable: { $edmJson: { $And: [
+      { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
+      { $Eq: [ { $Path: 'in/status' }, 'New' ] }
+    ]}},
+    // Butondan sonra ekranda yenilenecekler
+    Common.SideEffects: {
+      TargetProperties: [ 'in/status', 'in/documentNo', 'in/issuedAt' ],
+      TargetEntities  : [ 'in/history' ]
+    }
+  )
+  issue;
+};
 
 // ===== KALEMLER =====
 annotate srv.DocumentItems with {

@@ -92,10 +92,11 @@ entity NumberRanges : cuid {
 
 // ===== BELGELER =====
 
+@assert.unique: { documentNo: [documentNo] }   // aynı numara iki kez verilemez
 entity Documents : cuid, managed {
   documentType   : DocumentType not null default 'EINVOICE';
   direction      : Direction not null default 'Outgoing';
-  documentNo     : String(16);     // Gönderimde atanır
+  documentNo     : String(16);     // Kesilirken atanır
   ettn           : UUID;           // Evrensel tekil numara
   profile        : Profile default 'TEMELFATURA';
   invoiceType    : InvoiceType default 'SATIS';
@@ -105,6 +106,8 @@ entity Documents : cuid, managed {
   currency       : String(3) default 'TRY';
   exchangeRate   : Decimal(12, 6) default 1;
   note           : String(500);
+  issuedAt       : Timestamp;      // Kesilme zamanı
+  xmlContent     : LargeString;    // Üretilen UBL-TR XML
 
   // İrsaliyeye özel
   despatchDate   : Date;

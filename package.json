@@ -24,6 +24,19 @@
           "zeynep": { "roles": ["Viewer"] }
         }
       }
+    },
+    "edonusum": {
+      "company": {
+        "name": "Busenur Yazılım A.Ş.",
+        "taxNumber": "3973535717",
+        "taxOffice": "Manisa Vergi Dairesi",
+        "street": "Üniversite Cad. No:1",
+        "district": "Yunusemre",
+        "city": "Manisa",
+        "country": "Türkiye",
+        "email": "e-fatura@busenuryazilim.example",
+        "phone": "0236 000 00 00"
+      }
     }
   }
 }
