@@ -1,12 +1,14 @@
 using { integrator as db } from '../db/integrator';
 
 // SAHTE entegratör servisi.
+// Gerçekte GİB'e bağlı özel entegratör firmanın web servisidir; biz onu taklit ediyoruz.
 // Belgeyi alır, birkaç saniye sonra "teslim eder", TICARIFATURA'da alıcı adına cevap verir.
 @path: '/integrator'
 @requires: 'authenticated-user'
 service IntegratorService {
 
   @readonly entity Envelopes as projection on db.Envelopes excluding { xml };
+  @readonly entity Inbox     as projection on db.Inbox     excluding { xml };
 
   type SendResult {
     envelopeId : UUID;
@@ -28,7 +30,23 @@ service IntegratorService {
   // Belgenin entegratördeki durumunu sorgula
   function getStatus(ettn : UUID) returns StatusResult;
 
+  type IncomingDocument {
+    ettn       : UUID;
+    receivedAt : Timestamp;
+    xml        : LargeString;
+  }
+
+  // Bize gelen, henüz çekilmemiş faturaları ver (ve "çekildi" olarak işaretle)
+  action fetchIncoming() returns many IncomingDocument;
+
+  // Gelen faturaya uygulama yanıtı (KABUL/RED) gönder
+  action sendApplicationResponse(xml : LargeString) returns StatusResult;
+
   // --- Sadece test için ---
+  // Bir tedarikçi bize fatura kesmiş gibi yap
+  //   newSupplier = true: sistemimizde kayıtlı olmayan bir tedarikçi
+  //   wrongTotal  = true: faturadaki toplam kalemlerle tutmasın (doğrulamayı denemek için)
+  action simulateIncoming(profile : String, newSupplier : Boolean, wrongTotal : Boolean) returns IncomingDocument;
   // Alıcının yerine kabul/red cevabı ver
   action respond(ettn : UUID, code : String, reason : String) returns StatusResult;
   // Teslim zamanını geriye al (8 gün kuralını beklemeden denemek için)

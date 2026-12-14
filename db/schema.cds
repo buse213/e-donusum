@@ -27,9 +27,9 @@ type DocumentStatus : String(12) enum {
   New;        // Oluşturuldu, henüz gönderilmedi
   Queued;     // Gönderim kuyruğunda
   Sent;       // GİB'e iletildi
-  Delivered;  // Alıcıya ulaştı
-  Accepted;   // Alıcı kabul etti
-  Rejected;   // Alıcı reddetti
+  Delivered;  // Alıcıya ulaştı (gelen belgede: bize ulaştı)
+  Accepted;   // Kabul edildi
+  Rejected;   // Reddedildi
   Failed;     // Gönderim hatası
   Cancelled;  // İptal edildi
 }
@@ -92,11 +92,13 @@ entity NumberRanges : cuid {
 
 // ===== BELGELER =====
 
-@assert.unique: { documentNo: [documentNo] }   // aynı numara iki kez verilemez
+// Aynı numara aynı yönde aynı muhatapla iki kez olamaz; ETTN her zaman tekil.
+// (Gelen faturalarda numarayı tedarikçi verir; iki tedarikçinin numarası çakışabilir.)
+@assert.unique: { documentNo: [direction, partner, documentNo], ettn: [ettn] }
 entity Documents : cuid, managed {
   documentType   : DocumentType not null default 'EINVOICE';
   direction      : Direction not null default 'Outgoing';
-  documentNo     : String(16);     // Kesilirken atanır
+  documentNo     : String(16);     // Gidende kesilirken atanır, gelende tedarikçinin numarası
   ettn           : UUID;           // Evrensel tekil numara
   profile        : Profile default 'TEMELFATURA';
   invoiceType    : InvoiceType default 'SATIS';
@@ -107,11 +109,14 @@ entity Documents : cuid, managed {
   exchangeRate   : Decimal(12, 6) default 1;
   note           : String(500);
   issuedAt       : Timestamp;      // Kesilme zamanı
-  deliveredAt    : Timestamp;      // Alıcıya teslim zamanı (kabul/red süresi buradan başlar)
+  deliveredAt    : Timestamp;      // Teslim zamanı (kabul/red süresi buradan başlar)
   statusReason   : String(500);    // Son iptal/red/hata açıklaması
   envelopeId     : UUID;           // Entegratördeki zarf numarası
+  retryCount     : Integer default 0;  // Otomatik deneme sayısı
+  nextAttemptAt  : Timestamp;      // Sonraki otomatik deneme zamanı (null: denenmeyecek)
+  verificationNote : String(500);  // Gelen faturada tutar kontrolü uyarısı
 
-  // Üretilen UBL-TR XML: dosya (stream) olarak sunulur, tarayıcıda açılır
+  // UBL-TR XML: dosya (stream) olarak sunulur, tarayıcıda açılır
   xmlContent     : LargeBinary
                    @Core.MediaType: 'application/xml'
                    @Core.ContentDisposition: { Filename: documentNo, Type: 'inline' };

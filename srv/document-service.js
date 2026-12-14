@@ -4,6 +4,12 @@ const { validateTaxId } = require('./lib/tax-id');
 const { formatDocumentNo } = require('./lib/numbering');
 const { buildInvoiceXml } = require('./lib/ubl-builder');
 const { transition } = require('./lib/status-machine');
+const { nextRetryAt } = require('./lib/backoff');
+const { parseInvoice } = require('./lib/ubl-inspect');
+const { buildApplicationResponse } = require('./lib/app-response');
+
+const retryConfig = () => cds.env.edonusum?.jobs?.retry || {};
+const LOG = cds.log('documents');
 
 // Türkiye saatiyle bugünün tarihi (YYYY-MM-DD) ve saat (SS:DD:ss)
 const nowTR = () => {
@@ -59,6 +65,11 @@ module.exports = class DocumentService extends cds.ApplicationService {
         req.reject(409, `${doc.documentNo ?? 'Belge'} "${doc.status}" durumunda; değiştirilemez`);
     });
 
+    // Yeni taslak açılınca varsayılanlar: bugünün tarihi
+    this.before('NEW', Documents.drafts, (req) => {
+      req.data.issueDate ??= nowTR().date;
+    });
+
     // Kaydetmeden önce: doğrula, belge tipini belirle, tutarları hesapla
     this.before('SAVE', Documents, async (req) => {
       const d = req.data;
@@ -66,11 +77,24 @@ module.exports = class DocumentService extends cds.ApplicationService {
       // Bu alanları yalnızca sistem doldurur; istemciden gelen değerleri yok say
       Object.assign(d, {
         status: 'New', documentNo: null, xmlContent: null, issuedAt: null,
-        deliveredAt: null, statusReason: null, envelopeId: null, direction: 'Outgoing'
+        deliveredAt: null, statusReason: null, envelopeId: null, direction: 'Outgoing',
+        retryCount: 0, nextAttemptAt: null, verificationNote: null
       });
 
-      if (!d.partner_ID) return req.error(400, 'Muhatap seçilmeli', 'partner_ID');
-      if (!d.items?.length) return req.error(400, 'Belgede en az bir kalem olmalı', 'items');
+      // Zorunlu alanlar: hepsini birden kontrol et, kullanıcı tüm eksikleri tek seferde görsün
+      let invalid = false;
+      const err = (msg, target) => { invalid = true; req.error(400, msg, target); };
+
+      if (!d.issueDate) err('Belge tarihi zorunlu', 'issueDate');
+      if (!d.partner_ID) err('Muhatap seçilmeli', 'partner_ID');
+      if (!d.items?.length) err('Belgede en az bir kalem olmalı', 'items');
+      (d.items ?? []).forEach((it, i) => {
+        const t = `items(ID=${it.ID},IsActiveEntity=false)`;
+        if (!it.description?.trim()) err(`${i + 1}. kalem: açıklama zorunlu`, `${t}/description`);
+        if (!(Number(it.quantity) > 0)) err(`${i + 1}. kalem: miktar sıfırdan büyük olmalı`, `${t}/quantity`);
+        if (!(Number(it.unitPrice) > 0)) err(`${i + 1}. kalem: birim fiyat sıfırdan büyük olmalı`, `${t}/unitPrice`);
+      });
+      if (invalid) return;
 
       const partner = await SELECT.one.from(BusinessPartners)
         .columns('isEInvoiceUser', 'name').where({ ID: d.partner_ID });
@@ -147,6 +171,18 @@ module.exports = class DocumentService extends cds.ApplicationService {
       return this.read(Documents, { ID, IsActiveEntity: true });
     };
 
+    // Hata geçişi: geçici hataysa bir sonraki otomatik deneme zamanını hesapla
+    const fail = (req, reason, prefix) => changeStatus(req, 'fail', {
+      reason,
+      prepare: (doc) => {
+        const at = nextRetryAt(doc.retryCount ?? 0, reason, new Date(), retryConfig());
+        return { nextAttemptAt: at ? at.toISOString() : null };
+      },
+      message: (d) => `${prefix}: ${reason}` + (d.nextAttemptAt
+        ? ` (otomatik tekrar: ${new Date(d.nextAttemptAt).toLocaleTimeString('tr-TR', { timeZone: 'Europe/Istanbul' })})`
+        : ' (otomatik denenmeyecek)')
+    });
+
     // ================= BELGEYİ KES: numara ver, XML üret =================
     this.on('issue', Documents, (req) => changeStatus(req, 'issue', {
       message: (d) => `${d.documentNo} numarasıyla kesildi, gönderim kuyruğuna alındı`,
@@ -197,7 +233,7 @@ module.exports = class DocumentService extends cds.ApplicationService {
       message: `İptal edildi: ${req.data.reason ?? ''}`.trim()
     }));
 
-    // ================= ENTEGRATÖR =================
+    // ================= ENTEGRATÖR: GİDEN =================
     const integrator = () => cds.connect.to('IntegratorService');
 
     // Gönder: Queued -> Sent (başarılı) veya Failed (entegratör reddetti)
@@ -216,8 +252,8 @@ module.exports = class DocumentService extends cds.ApplicationService {
       try {
         result = await (await integrator()).send('sendDocument', { xml });
       } catch (e) {
-        // Entegratör belgeyi reddetti: belge "Failed" olur, sebebi saklanır
-        return changeStatus(req, 'fail', { reason: e.message, message: `Gönderim reddedildi: ${e.message}` });
+        // Entegratör belgeyi reddetti veya ulaşılamadı: belge "Failed" olur
+        return fail(req, e.message, 'Gönderim başarısız');
       }
 
       return changeStatus(req, 'send', {
@@ -231,8 +267,9 @@ module.exports = class DocumentService extends cds.ApplicationService {
       const { ID } = req.params[0];
       const db = cds.entities('edonusum');
       const doc = await SELECT.one.from(db.Documents)
-        .columns('status', 'ettn', 'profile', 'documentType', 'deliveredAt').where({ ID });
+        .columns('status', 'ettn', 'profile', 'documentType', 'deliveredAt', 'direction').where({ ID });
       if (!doc) return req.reject(404, 'Belge bulunamadı');
+      if (doc.direction !== 'Outgoing') return req.reject(409, 'Gelen belgelerin durumu sorgulanmaz');
       if (!['Sent', 'Delivered'].includes(doc.status))
         return req.reject(409, `"${doc.status}" durumundaki belgenin durumu sorgulanamaz`);
 
@@ -246,7 +283,7 @@ module.exports = class DocumentService extends cds.ApplicationService {
       // 1) Gönderildi -> teslim edildi / hata
       if (doc.status === 'Sent') {
         if (st.status === 'Error')
-          return changeStatus(req, 'fail', { reason: st.errorMessage, message: `Teslim edilemedi: ${st.errorMessage}` });
+          return fail(req, st.errorMessage, 'Teslim edilemedi');
         if (st.status !== 'Delivered') {
           req.info('Belge henüz alıcıya teslim edilmedi');
           return this.read(Documents, { ID, IsActiveEntity: true });
@@ -287,10 +324,125 @@ module.exports = class DocumentService extends cds.ApplicationService {
     });
 
     // Yeniden dene: Failed -> Queued
-    this.on('retry', Documents, (req) => changeStatus(req, 'retry', {
-      message: 'Yeniden gönderim için kuyruğa alındı',
-      prepare: () => ({ statusReason: null, envelopeId: null })
-    }));
+    // Zamanlayıcı çağırırsa deneme sayısı artar; kullanıcı elle basarsa sayaç sıfırlanır
+    this.on('retry', Documents, (req) => {
+      const auto = req.user.id === 'system';
+      return changeStatus(req, 'retry', {
+        message: auto ? 'Otomatik olarak yeniden kuyruğa alındı' : 'Kullanıcı tarafından yeniden kuyruğa alındı',
+        prepare: (doc) => ({
+          statusReason: null, envelopeId: null, nextAttemptAt: null,
+          retryCount: auto ? (doc.retryCount ?? 0) + 1 : 0
+        })
+      });
+    });
+
+    // ================= ENTEGRATÖR: GELEN =================
+
+    // Entegratördeki yeni faturaları çek ve "Delivered" olarak kaydet
+    this.on('fetchIncoming', async (req) => {
+      const db = cds.entities('edonusum');
+      const company = cds.env.edonusum?.company;
+      const incoming = await (await integrator()).send('fetchIncoming', {});
+      let count = 0;
+
+      for (const inc of incoming ?? []) {
+        let p;
+        try {
+          p = parseInvoice(inc.xml);
+        } catch (e) {
+          LOG.warn(`Gelen fatura okunamadı (${inc.ettn}): ${e.message}`);
+          continue;
+        }
+        if (p.receiverTaxId !== company?.taxNumber) {
+          LOG.warn(`${p.documentNo} bize ait değil (alıcı ${p.receiverTaxId}), atlandı`);
+          continue;
+        }
+        // Aynı ETTN zaten varsa ikinci kez kaydetme
+        if (await SELECT.one.from(db.Documents).columns('ID').where({ ettn: p.ettn })) continue;
+
+        // Tedarikçi: VKN ile bul, yoksa oluştur
+        let partner = await SELECT.one.from(db.BusinessPartners).columns('ID', 'partnerType').where({ taxNumber: p.supplier.taxNumber });
+        if (!partner) {
+          partner = { ID: cds.utils.uuid() };
+          await INSERT.into(db.BusinessPartners).entries({
+            ID: partner.ID, ...p.supplier, partnerType: 'Supplier', isEInvoiceUser: true
+          });
+        } else if (partner.partnerType === 'Customer') {
+          await UPDATE(db.BusinessPartners, partner.ID).with({ partnerType: 'Both' });
+        }
+
+        // Güven ama doğrula: kalemlerden toplamı yeniden hesapla, faturadakiyle karşılaştır
+        let verificationNote = null;
+        try {
+          const own = calcDocument(p.items).totals.payableAmount;
+          if (Math.abs(own - p.totals.payableAmount) > 0.01)
+            verificationNote = `UYARI: Kalemlerden hesaplanan ödenecek tutar ${own.toFixed(2)}, faturadaki ${p.totals.payableAmount.toFixed(2)}`;
+        } catch (e) {
+          verificationNote = `UYARI: Kalemler doğrulanamadı: ${e.message}`;
+        }
+
+        const ID = cds.utils.uuid();
+        await INSERT.into(db.Documents).entries({
+          ID, direction: 'Incoming', documentType: 'EINVOICE', status: 'Delivered',
+          documentNo: p.documentNo, ettn: p.ettn, profile: p.profile, invoiceType: p.invoiceType || 'SATIS',
+          issueDate: p.issueDate, partner_ID: partner.ID, currency: p.currency || 'TRY',
+          exchangeRate: p.exchangeRate, note: p.note, deliveredAt: inc.receivedAt, verificationNote,
+          ...p.totals, xmlContent: Buffer.from(inc.xml, 'utf8'),
+          items: p.items.map(({ lineNo, description, quantity, unit_code, unitPrice, discountRate,
+                                discountAmount, lineExtensionAmount, vatRate, vatAmount }) =>
+            ({ lineNo, description, quantity, unit_code, unitPrice, discountRate,
+               discountAmount, lineExtensionAmount, vatRate, vatAmount })),
+          taxBreakdown: p.taxBreakdown,
+          history: [{ fromStatus: null, toStatus: 'Delivered',
+                      message: `Gelen fatura alındı (${p.supplier.name})` + (verificationNote ? ` - ${verificationNote}` : '') }]
+        });
+        count++;
+        LOG.info(`Gelen fatura kaydedildi: ${p.documentNo}`);
+      }
+
+      req.info(count ? `${count} yeni gelen fatura alındı` : 'Yeni gelen fatura yok');
+      return count;
+    });
+
+    // Kabul / red: durum makinesi + uygulama yanıtı (ikisi aynı transaction'da)
+    const respond = (req, code) => {
+      const auto = req.user.id === 'system';
+      const event = code === 'Accepted' ? (auto ? 'autoAccept' : 'accept') : 'reject';
+      const reason = code === 'Rejected' ? req.data.reason : undefined;
+
+      return changeStatus(req, event, {
+        reason,
+        message: code === 'Accepted'
+          ? (auto ? '8 gün içinde cevap verilmedi, kabul edilmiş sayıldı' : 'Fatura kabul edildi, uygulama yanıtı gönderildi')
+          : `Fatura reddedildi: ${reason}`,
+        prepare: async (doc, db) => {
+          if (doc.direction !== 'Incoming') return req.reject(409, 'Sadece gelen faturalar kabul/red edilebilir');
+          const partner = await SELECT.one.from(db.BusinessPartners).where({ ID: doc.partner_ID });
+          const { date, time } = nowTR();
+          let xml;
+          try {
+            xml = buildApplicationResponse({
+              id: `UYN${date.slice(0, 4)}${String(Date.now()).slice(-9)}`, uuid: cds.utils.uuid(),
+              issueDate: date, issueTime: time, code, reason,
+              invoice: { ettn: doc.ettn, documentNo: doc.documentNo, issueDate: doc.issueDate },
+              sender: cds.env.edonusum.company, receiver: partner
+            });
+          } catch (e) {
+            return req.reject(400, e.message);
+          }
+          // Entegratör reddederse req.reject: durum değişikliği de geri alınır
+          try {
+            await (await integrator()).send('sendApplicationResponse', { xml });
+          } catch (e) {
+            return req.reject(502, `Uygulama yanıtı gönderilemedi: ${e.message}`);
+          }
+          return {};
+        }
+      });
+    };
+
+    this.on('acceptIncoming', Documents, (req) => respond(req, 'Accepted'));
+    this.on('rejectIncoming', Documents, (req) => respond(req, 'Rejected'));
 
     return super.init();
   }

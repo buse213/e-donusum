@@ -1,12 +1,23 @@
 const cds = require('@sap/cds');
 const { inspectInvoice } = require('./lib/ubl-inspect');
+const { parseApplicationResponse } = require('./lib/app-response');
+const { buildInvoiceXml } = require('./lib/ubl-builder');
+const { calcDocument } = require('./lib/totals');
+
+// simulateIncoming için örnek tedarikçiler
+const SUPPLIERS = {
+  known: { name: 'Marmara Lojistik A.Ş.', taxNumber: '7894561238', taxOffice: 'Kocaeli Vergi Dairesi',
+           street: 'Sanayi Sitesi 3. Blok', district: 'İzmit', city: 'Kocaeli', email: 'e-fatura@marmaralojistik.example' },
+  new:   { name: 'Anadolu Ofis Malzemeleri Ltd. Şti.', taxNumber: '2037637860', taxOffice: 'Ankara Kurumlar VD',
+           street: 'Ostim OSB 12. Cad.', district: 'Yenimahalle', city: 'Ankara', email: 'fatura@anadoluofis.example' }
+};
 
 const LOG = cds.log('integrator');
 const now = () => new Date().toISOString();
 
 module.exports = class IntegratorService extends cds.ApplicationService {
   init() {
-    const { Envelopes } = cds.entities('integrator');
+    const { Envelopes, Inbox } = cds.entities('integrator');
 
     // Ayarlar package.json'daki "cds.integrator" bölümünden gelir
     const cfg = () => ({
@@ -84,6 +95,65 @@ module.exports = class IntegratorService extends cds.ApplicationService {
       const e = await find(req.data.ettn);
       if (!e) return req.reject(404, `Zarf bulunamadı: ${req.data.ettn}`);
       return toResult(e);
+    });
+
+    // ================= GELEN FATURALAR =================
+    // Henüz çekilmemişleri ver ve "çekildi" işaretle: aynı fatura iki kez verilmez
+    this.on('fetchIncoming', async () => {
+      const rows = await SELECT.from(Inbox).columns('ID', 'ettn', 'receivedAt', 'xml').where({ fetched: false });
+      if (rows.length) await UPDATE(Inbox).set({ fetched: true }).where({ ID: { in: rows.map((r) => r.ID) } });
+      return rows.map(({ ettn, receivedAt, xml }) => ({ ettn, receivedAt, xml }));
+    });
+
+    // Alıcının (bizim) kabul/red cevabı
+    this.on('sendApplicationResponse', async (req) => {
+      let r;
+      try {
+        r = parseApplicationResponse(req.data.xml);
+      } catch (e) {
+        return req.reject(400, `Uygulama yanıtı reddedildi: ${e.message}`);
+      }
+      const inv = await SELECT.one.from(Inbox).columns('ID', 'profile', 'responseCode').where({ ettn: r.ettn });
+      if (!inv) return req.reject(404, `Fatura bulunamadı: ${r.ettn}`);
+      if (inv.profile !== 'TICARIFATURA') return req.reject(409, 'Sadece TICARIFATURA\'ya yanıt verilebilir');
+      if (inv.responseCode) return req.reject(409, `Bu faturaya zaten yanıt verilmiş: ${inv.responseCode}`);
+
+      await UPDATE(Inbox, inv.ID).with({ responseCode: r.code, responseReason: r.reason, respondedAt: now() });
+      LOG.info(`Uygulama yanıtı alındı: ${r.ettn} -> ${r.code}`);
+      return { status: 'Delivered', responseCode: r.code, responseReason: r.reason, respondedAt: now() };
+    });
+
+    // ================= TEST: tedarikçi bize fatura kessin =================
+    this.on('simulateIncoming', async (req) => {
+      const { profile = 'TICARIFATURA', newSupplier = false, wrongTotal = false } = req.data;
+      const us = cds.env.edonusum?.company;
+      if (!us) return req.reject(500, 'Firma bilgileri tanımlı değil');
+      const supplier = newSupplier ? SUPPLIERS.new : SUPPLIERS.known;
+
+      const calc = calcDocument([
+        { description: 'Şehir içi nakliye', quantity: 3, unit_code: 'C62', unitPrice: 1250, vatRate: 20 },
+        { description: 'Depolama hizmeti', quantity: 10, unit_code: 'HUR', unitPrice: 180, discountRate: 10, vatRate: 20 }
+      ]);
+      const seq = String(Date.now()).slice(-9);
+      const prefix = newSupplier ? 'ANO' : 'MRL';
+      const doc = {
+        documentType: 'EINVOICE', profile, invoiceType: 'SATIS',
+        documentNo: `${prefix}${new Date().getFullYear()}${seq}`, ettn: cds.utils.uuid(),
+        issueDate: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Istanbul' }),
+        currency: 'TRY', note: 'Aralık ayı hizmet bedeli',
+        items: calc.items, taxBreakdown: calc.taxBreakdown, ...calc.totals,
+        ...(wrongTotal ? { payableAmount: calc.totals.payableAmount + 100 } : {})
+      };
+      const xml = buildInvoiceXml(doc, supplier, us);
+
+      const receivedAt = now();
+      await INSERT.into(Inbox).entries({
+        ID: cds.utils.uuid(), ettn: doc.ettn, documentNo: doc.documentNo, profile,
+        senderTaxId: supplier.taxNumber, receiverTaxId: us.taxNumber,
+        payableAmount: doc.payableAmount, receivedAt, xml
+      });
+      LOG.info(`Gelen fatura oluşturuldu: ${doc.documentNo} (${supplier.name})`);
+      return { ettn: doc.ettn, receivedAt, xml };
     });
 
     // ================= TEST: alıcı adına cevap =================

@@ -1,6 +1,8 @@
 using DocumentService as srv from './document-service';
 
-// ===== AÇILIR LİSTELER =====
+// =====================================================================
+//  DEĞER YARDIMLARI (açılır listeler)
+// =====================================================================
 annotate srv.PartnerValueHelp with @cds.odata.valuelist;
 annotate srv.ProductValueHelp with @cds.odata.valuelist;
 
@@ -16,7 +18,9 @@ annotate srv.ProductValueHelp with {
   name @title: 'Ürün Adı';
 };
 
-// ===== BELGELER: alan etiketleri =====
+// =====================================================================
+//  BELGELER
+// =====================================================================
 annotate srv.Documents with {
   documentType        @title: 'Belge Tipi';
   direction           @title: 'Yön';
@@ -25,8 +29,8 @@ annotate srv.Documents with {
   profile             @title: 'Senaryo';
   invoiceType         @title: 'Fatura Tipi';
   status              @title: 'Durum'              @Common.FieldControl: #ReadOnly;
-  issueDate           @title: 'Belge Tarihi';
-  partner             @title: 'Muhatap'
+  issueDate           @title: 'Belge Tarihi'       @Common.FieldControl: #Mandatory;
+  partner             @title: 'Muhatap'            @Common.FieldControl: #Mandatory
                       @Common.Text: partner.name   @Common.TextArrangement: #TextOnly;
   currency            @title: 'Para Birimi';
   exchangeRate        @title: 'Döviz Kuru';
@@ -35,6 +39,9 @@ annotate srv.Documents with {
   deliveredAt         @title: 'Teslim Zamanı'      @Common.FieldControl: #ReadOnly;
   statusReason        @title: 'Durum Açıklaması'   @Common.FieldControl: #ReadOnly;
   envelopeId          @title: 'Zarf No'            @Common.FieldControl: #ReadOnly;
+  retryCount          @title: 'Otomatik Deneme'    @Common.FieldControl: #ReadOnly;
+  nextAttemptAt       @title: 'Sonraki Deneme'     @Common.FieldControl: #ReadOnly;
+  verificationNote    @title: 'Tutar Kontrolü'     @Common.FieldControl: #ReadOnly;
   xmlContent          @title: 'UBL-TR XML'         @Common.FieldControl: #ReadOnly;
   despatchDate        @title: 'Sevk Tarihi';
   plateNumber         @title: 'Araç Plakası';
@@ -47,7 +54,6 @@ annotate srv.Documents with {
   payableAmount       @title: 'Ödenecek Tutar'     @Common.FieldControl: #ReadOnly;
 };
 
-// ===== BELGELER: liste ve detay sayfası =====
 annotate srv.Documents with @(
   UI.HeaderInfo: {
     TypeName      : 'Belge',
@@ -56,7 +62,7 @@ annotate srv.Documents with @(
     Description   : { Value: documentNo }
   },
 
-  UI.SelectionFields: [ documentType, status, partner_ID, issueDate ],
+  UI.SelectionFields: [ direction, documentType, status, partner_ID, issueDate ],
 
   UI.LineItem: [
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.issue',          Label: 'Belgeyi Kes' },
@@ -64,6 +70,10 @@ annotate srv.Documents with @(
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.refreshStatus',  Label: 'Durumu Sorgula' },
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.retry',          Label: 'Yeniden Dene' },
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.cancelDocument', Label: 'İptal Et' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.acceptIncoming', Label: 'Kabul Et' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.rejectIncoming', Label: 'Reddet' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.EntityContainer/fetchIncoming', Label: 'Gelen Faturaları Al' },
+    { Value: direction },
     { Value: documentNo },
     { Value: documentType },
     { Value: partner_ID },
@@ -87,7 +97,9 @@ annotate srv.Documents with @(
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.submit',         Label: 'Gönder' },
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.refreshStatus',  Label: 'Durumu Sorgula' },
     { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.retry',          Label: 'Yeniden Dene' },
-    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.cancelDocument', Label: 'İptal Et' }
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.cancelDocument', Label: 'İptal Et' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.acceptIncoming', Label: 'Kabul Et' },
+    { $Type: 'UI.DataFieldForAction', Action: 'DocumentService.rejectIncoming', Label: 'Reddet' }
   ],
 
   UI.FieldGroup #General: { Data: [
@@ -109,6 +121,9 @@ annotate srv.Documents with @(
     { Value: status },
     { Value: statusReason },
     { Value: envelopeId },
+    { Value: retryCount },
+    { Value: nextAttemptAt },
+    { Value: verificationNote },
     { Value: direction }
   ]},
   UI.FieldGroup #Despatch: { Data: [
@@ -140,8 +155,10 @@ annotate srv.Documents with @(
   ]
 );
 
-// ===== DURUM BUTONLARI =====
-// OperationAvailable sadece butonu açıp kapatır; asıl kontrol sunucudaki durum makinesinde.
+// =====================================================================
+//  DURUM BUTONLARI
+//  OperationAvailable sadece butonu açıp kapatır; asıl kontrol sunucuda.
+// =====================================================================
 annotate srv.Documents actions {
   @(
     Core.OperationAvailable: { $edmJson: { $And: [
@@ -185,15 +202,17 @@ annotate srv.Documents actions {
       { $Eq: [ { $Path: 'in/status' }, 'Queued' ] }
     ]}},
     Common.SideEffects: {
-      TargetProperties: [ 'in/status', 'in/statusReason', 'in/envelopeId' ],
+      TargetProperties: [ 'in/status', 'in/statusReason', 'in/envelopeId', 'in/retryCount', 'in/nextAttemptAt' ],
       TargetEntities  : [ 'in/history' ]
     }
   )
   submit;
 
   @(
+    // Sadece GİDEN belgelerde
     Core.OperationAvailable: { $edmJson: { $And: [
       { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
+      { $Eq: [ { $Path: 'in/direction' }, 'Outgoing' ] },
       { $Or: [
         { $Eq: [ { $Path: 'in/status' }, 'Sent' ] },
         { $Eq: [ { $Path: 'in/status' }, 'Delivered' ] }
@@ -212,22 +231,53 @@ annotate srv.Documents actions {
       { $Eq: [ { $Path: 'in/status' }, 'Failed' ] }
     ]}},
     Common.SideEffects: {
-      TargetProperties: [ 'in/status', 'in/statusReason', 'in/envelopeId' ],
+      TargetProperties: [ 'in/status', 'in/statusReason', 'in/envelopeId', 'in/retryCount', 'in/nextAttemptAt' ],
       TargetEntities  : [ 'in/history' ]
     }
   )
   retry;
+
+  @(
+    // Gelen + teslim alınmış + TICARIFATURA belgede aktif
+    Core.OperationAvailable: { $edmJson: { $And: [
+      { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
+      { $Eq: [ { $Path: 'in/direction' }, 'Incoming' ] },
+      { $Eq: [ { $Path: 'in/status' }, 'Delivered' ] },
+      { $Eq: [ { $Path: 'in/profile' }, 'TICARIFATURA' ] }
+    ]}},
+    Common.SideEffects: {
+      TargetProperties: [ 'in/status', 'in/statusReason' ],
+      TargetEntities  : [ 'in/history' ]
+    }
+  )
+  acceptIncoming;
+
+  @(
+    Core.OperationAvailable: { $edmJson: { $And: [
+      { $Eq: [ { $Path: 'in/IsActiveEntity' }, true ] },
+      { $Eq: [ { $Path: 'in/direction' }, 'Incoming' ] },
+      { $Eq: [ { $Path: 'in/status' }, 'Delivered' ] },
+      { $Eq: [ { $Path: 'in/profile' }, 'TICARIFATURA' ] }
+    ]}},
+    Common.SideEffects: {
+      TargetProperties: [ 'in/status', 'in/statusReason' ],
+      TargetEntities  : [ 'in/history' ]
+    }
+  )
+  rejectIncoming(reason @title: 'Red Gerekçesi' @UI.MultiLineText);
 };
 
-// ===== KALEMLER =====
+// =====================================================================
+//  KALEMLER
+// =====================================================================
 annotate srv.DocumentItems with {
   lineNo              @title: 'Sıra'        @Common.FieldControl: #ReadOnly;
   product             @title: 'Ürün'
                       @Common.Text: product.name @Common.TextArrangement: #TextFirst;
-  description         @title: 'Açıklama';
-  quantity            @title: 'Miktar';
+  description         @title: 'Açıklama'    @Common.FieldControl: #Mandatory;
+  quantity            @title: 'Miktar'      @Common.FieldControl: #Mandatory;
   unit                @title: 'Birim';
-  unitPrice           @title: 'Birim Fiyat';
+  unitPrice           @title: 'Birim Fiyat' @Common.FieldControl: #Mandatory;
   discountRate        @title: 'İskonto %';
   discountAmount      @title: 'İskonto'     @Common.FieldControl: #ReadOnly;
   lineExtensionAmount @title: 'Tutar'       @Common.FieldControl: #ReadOnly;
@@ -251,7 +301,9 @@ annotate srv.DocumentItems with @(
   ]
 );
 
-// ===== KDV DAĞILIMI =====
+// =====================================================================
+//  KDV DAĞILIMI ve DURUM GEÇMİŞİ
+// =====================================================================
 annotate srv.TaxSubtotals with {
   vatRate       @title: 'KDV %'      @Common.FieldControl: #ReadOnly;
   taxableAmount @title: 'Matrah'     @Common.FieldControl: #ReadOnly;
@@ -261,7 +313,6 @@ annotate srv.TaxSubtotals with @(
   UI.LineItem: [ { Value: vatRate }, { Value: taxableAmount }, { Value: taxAmount } ]
 );
 
-// ===== DURUM GEÇMİŞİ =====
 annotate srv.StatusHistory with {
   fromStatus @title: 'Önceki Durum' @Common.FieldControl: #ReadOnly;
   toStatus   @title: 'Yeni Durum'   @Common.FieldControl: #ReadOnly;
@@ -275,13 +326,15 @@ annotate srv.StatusHistory with @(
   ]
 );
 
-// KDV dağılımı ve geçmiş sistem tarafından dolduruluyor: arayüzden satır eklenip silinemez
+// Sistem tarafından doldurulan alt tablolara arayüzden satır eklenip silinemez
 annotate srv.Documents with @Capabilities.NavigationRestrictions.RestrictedProperties: [
   { NavigationProperty: taxBreakdown, InsertRestrictions: { Insertable: false }, DeleteRestrictions: { Deletable: false } },
   { NavigationProperty: history,      InsertRestrictions: { Insertable: false }, DeleteRestrictions: { Deletable: false } }
 ];
 
-// ===== MUHATAPLAR =====
+// =====================================================================
+//  MUHATAPLAR
+// =====================================================================
 annotate srv.BusinessPartners with {
   name           @title: 'Ünvan';
   taxNumber      @title: 'VKN / TCKN';
@@ -321,7 +374,9 @@ annotate srv.BusinessPartners with @(
   ]
 );
 
-// ===== ÜRÜNLER =====
+// =====================================================================
+//  ÜRÜNLER
+// =====================================================================
 annotate srv.Products with {
   code      @title: 'Ürün Kodu';
   name      @title: 'Ürün Adı';

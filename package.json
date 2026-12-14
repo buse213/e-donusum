@@ -36,6 +36,16 @@
         "country": "Türkiye",
         "email": "e-fatura@busenuryazilim.example",
         "phone": "0236 000 00 00"
+      },
+      "jobs": {
+        "enabled": true,
+        "intervalMs": 3000,
+        "retry": {
+          "baseMs": 10000,
+          "factor": 2,
+          "maxMs": 300000,
+          "maxAttempts": 5
+        }
       }
     },
     "integrator": {

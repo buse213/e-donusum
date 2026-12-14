@@ -2,7 +2,8 @@ using { edonusum as db } from '../db/schema';
 
 // Roller:
 //   Viewer     : her şeyi görür
-//   Accountant : belge ve muhatap oluşturur/düzenler, belge keser/gönderir/iptal eder
+//   Accountant : belge ve muhatap oluşturur/düzenler, belge keser/gönderir/iptal eder,
+//                gelen faturayı kabul/red eder
 //   Admin      : ek olarak kayıt siler, numara serilerini yönetir
 service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
 
@@ -10,12 +11,14 @@ service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
   @(restrict: [
     { grant: 'READ',  to: ['Viewer', 'Accountant', 'Admin'] },
     { grant: 'WRITE', to: ['Accountant', 'Admin'] },
-    { grant: ['issue', 'cancelDocument', 'submit', 'refreshStatus', 'retry'], to: ['Accountant', 'Admin'] }
+    { grant: ['issue', 'cancelDocument', 'submit', 'refreshStatus', 'retry',
+              'acceptIncoming', 'rejectIncoming'], to: ['Accountant', 'Admin'] }
   ])
   entity Documents as projection on db.Documents {
     *,
     partner : redirected to PartnerValueHelp   // taslaksız kopyaya bağla
   } actions {
+    // ----- Giden belgeler -----
     // Belgeyi kes: numara ver, UBL-TR XML üret, gönderim kuyruğuna al
     action issue() returns Documents;
     // Belgeyi iptal et (gerekçe zorunlu)
@@ -26,7 +29,16 @@ service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
     action refreshStatus() returns Documents;
     // Hata almış belgeyi tekrar gönderim kuyruğuna al
     action retry() returns Documents;
+
+    // ----- Gelen belgeler -----
+    // Gelen faturayı kabul et / reddet (uygulama yanıtı gönderir)
+    action acceptIncoming() returns Documents;
+    action rejectIncoming(reason : String) returns Documents;
   };
+
+  // Entegratördeki yeni gelen faturaları çek; kaç fatura alındığını döner
+  @(requires: ['Accountant', 'Admin'])
+  action fetchIncoming() returns Integer;
 
   // Belgenin alt tabloları (belgeyle birlikte düzenlenir)
   entity DocumentItems as projection on db.DocumentItems {
