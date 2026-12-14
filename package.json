@@ -37,6 +37,12 @@
         "email": "e-fatura@busenuryazilim.example",
         "phone": "0236 000 00 00"
       }
+    },
+    "integrator": {
+      "deliverAfterMs": 5000,
+      "respondAfterMs": 10000,
+      "autoRespond": true,
+      "failReceivers": ["7894561238"]
     }
   }
 }
