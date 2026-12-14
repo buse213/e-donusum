@@ -151,7 +151,7 @@ module.exports = class DocumentService extends cds.ApplicationService {
       // 6) Hepsini aynı işlemde (transaction) kaydet
       await UPDATE(db.NumberRanges, range.ID).with({ lastNumber: seq });
       await UPDATE(db.Documents, ID).with({
-        documentNo, status: 'Queued', xmlContent: xml, issuedAt: new Date().toISOString()
+        documentNo, status: 'Queued', xmlContent: Buffer.from(xml, 'utf8'), issuedAt: new Date().toISOString()
       });
       await INSERT.into(db.StatusHistory).entries({
         document_ID: ID, fromStatus: 'New', toStatus: 'Queued',

@@ -32,7 +32,7 @@ annotate srv.Documents with {
   exchangeRate        @title: 'Döviz Kuru';
   note                @title: 'Not'                @UI.MultiLineText;
   issuedAt            @title: 'Kesilme Zamanı'     @Common.FieldControl: #ReadOnly;
-  xmlContent          @UI.Hidden;
+  xmlContent          @title: 'UBL-TR XML'         @Common.FieldControl: #ReadOnly;
   despatchDate        @title: 'Sevk Tarihi';
   plateNumber         @title: 'Araç Plakası';
   driverName          @title: 'Sürücü';
@@ -93,6 +93,7 @@ annotate srv.Documents with @(
     { Value: documentNo },
     { Value: ettn },
     { Value: issuedAt },
+    { Value: xmlContent },
     { Value: status },
     { Value: direction }
   ]},

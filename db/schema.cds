@@ -107,7 +107,11 @@ entity Documents : cuid, managed {
   exchangeRate   : Decimal(12, 6) default 1;
   note           : String(500);
   issuedAt       : Timestamp;      // Kesilme zamanı
-  xmlContent     : LargeString;    // Üretilen UBL-TR XML
+
+  // Üretilen UBL-TR XML: dosya (stream) olarak sunulur, tarayıcıda açılır
+  xmlContent     : LargeBinary
+                   @Core.MediaType: 'application/xml'
+                   @Core.ContentDisposition: { Filename: documentNo, Type: 'inline' };
 
   // İrsaliyeye özel
   despatchDate   : Date;
