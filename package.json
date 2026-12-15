@@ -7,6 +7,7 @@
     "@sap/cds": "^9"
   },
   "devDependencies": {
+    "@cap-js/cds-test": "^1.0.2",
     "@cap-js/sqlite": "^2"
   },
   "scripts": {
@@ -19,9 +20,22 @@
       "auth": {
         "kind": "mocked",
         "users": {
-          "ayse":   { "roles": ["Accountant"] },
-          "mehmet": { "roles": ["Accountant", "Admin"] },
-          "zeynep": { "roles": ["Viewer"] }
+          "ayse": {
+            "roles": [
+              "Accountant"
+            ]
+          },
+          "mehmet": {
+            "roles": [
+              "Accountant",
+              "Admin"
+            ]
+          },
+          "zeynep": {
+            "roles": [
+              "Viewer"
+            ]
+          }
         }
       }
     },
@@ -52,7 +66,21 @@
       "deliverAfterMs": 5000,
       "respondAfterMs": 10000,
       "autoRespond": true,
-      "failReceivers": ["7894561238"]
+      "failReceivers": [
+        "7894561238"
+      ]
+    },
+    "[test]": {
+      "edonusum": {
+        "jobs": {
+          "enabled": false
+        }
+      },
+      "integrator": {
+        "deliverAfterMs": 50,
+        "respondAfterMs": 50,
+        "failReceivers": []
+      }
     }
   }
 }
