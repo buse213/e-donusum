@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>e-Dönüşüm Paneli</title>
+<style>
+  :root {
+    --bg: #f5f6f7; --card: #fff; --text: #1d2d3e; --muted: #6a6d70; --line: #e5e5e5;
+    --c0: #6a6d70; --c1: #bb0000; --c2: #e9730c; --c3: #107e3e; --c5: #0a6ed1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "72", Arial, Helvetica, sans-serif; background: var(--bg); color: var(--text); }
+  header { background: #354a5f; color: #fff; padding: 14px 24px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; font-weight: normal; }
+  header .meta { margin-left: auto; font-size: 12px; opacity: .8; }
+  header a { color: #fff; font-size: 13px; }
+  main { padding: 20px 24px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .card { background: var(--card); border-radius: 12px; box-shadow: 0 0 2px rgba(0,0,0,.15), 0 1px 4px rgba(0,0,0,.08); padding: 16px; }
+  .card h2 { font-size: 14px; margin: 0 0 12px; color: var(--muted); font-weight: normal; }
+  .wide { grid-column: 1 / -1; }
+  .kpi .value { font-size: 28px; font-weight: bold; }
+  .kpi .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .bar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+  .bar .name { width: 110px; }
+  .bar .track { flex: 1; background: #eef0f2; border-radius: 4px; height: 12px; overflow: hidden; }
+  .bar .fill { height: 100%; border-radius: 4px; }
+  .bar .n { width: 28px; text-align: right; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: normal; border-bottom: 1px solid var(--line); padding: 6px 4px; }
+  td { border-bottom: 1px solid var(--line); padding: 6px 4px; vertical-align: top; }
+  td.r, th.r { text-align: right; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; color: #fff; }
+  .empty { color: var(--muted); font-size: 13px; }
+  .error { grid-column: 1 / -1; background: #ffebeb; color: var(--c1); padding: 12px; border-radius: 8px; }
+  a { color: var(--c5); text-decoration: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>e-Dönüşüm Merkezi · Panel</h1>
+  <a href="/$fiori-preview/DocumentService/Documents#preview-app">Belgeler</a>
+  <a href="/$fiori-preview/ReconciliationService/Reconciliations#preview-app">Mutabakatlar</a>
+  <span class="meta" id="meta">Yükleniyor…</span>
+</header>
+<main id="main"></main>
+
+<script>
+// ----- Yardımcılar -----
+// Muhatap adları gibi dışarıdan gelen metinler HTML'e basılmadan önce kaçırılır
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const money = (v) => new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' }).format(v ?? 0);
+const color = (criticality) => `var(--c${criticality ?? 0})`;
+
+const docLink = (d) =>
+  `<a href="/$fiori-preview/DocumentService/Documents#preview-app&/Documents(ID=${encodeURIComponent(d.ID)},IsActiveEntity=true)" target="_blank">${esc(d.documentNo || '(numarasız)')}</a>`;
+const reconLink = (r) =>
+  `<a href="/$fiori-preview/ReconciliationService/Reconciliations#preview-app&/Reconciliations(${encodeURIComponent(r.ID)})" target="_blank">${esc(r.partnerName)}</a>`;
+
+const card = (title, body, cls = '') => `<section class="card ${cls}"><h2>${esc(title)}</h2>${body}</section>`;
+
+const kpi = (title, value, sub) => card(title, `<div class="value">${value}</div><div class="sub">${sub}</div>`, 'kpi');
+
+function bars(rows, texts) {
+  if (!rows.length) return '<div class="empty">Kayıt yok</div>';
+  const max = Math.max(...rows.map((r) => r.count));
+  return rows.map((r) => {
+    const t = texts[r.code] ?? { name: r.code, criticality: 0 };
+    return `<div class="bar"><span class="name">${esc(t.name)}</span>
+      <span class="track"><span class="fill" style="display:block;width:${(r.count / max) * 100}%;background:${color(t.criticality)}"></span></span>
+      <span class="n">${r.count}</span></div>`;
+  }).join('');
+}
+
+function table(headers, rows) {
+  if (!rows.length) return '<div class="empty">Bekleyen iş yok</div>';
+  return `<table><tr>${headers.map((h) => `<th class="${h.r ? 'r' : ''}">${esc(h.t)}</th>`).join('')}</tr>
+    ${rows.map((cells) => `<tr>${cells.map((c, i) => `<td class="${headers[i].r ? 'r' : ''}">${c}</td>`).join('')}</tr>`).join('')}</table>`;
+}
+
+// ----- Çizim -----
+function render(s) {
+  const T = s.texts;
+  const a = s.attention;
+  const monthName = new Date(`${s.month}-01T12:00:00`).toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+
+  document.getElementById('main').innerHTML = [
+    kpi(`Kesilen faturalar · ${monthName}`, money(s.kpi.outgoing.total), `${s.kpi.outgoing.count} fatura`),
+    kpi(`Gelen faturalar · ${monthName}`, money(s.kpi.incoming.total), `${s.kpi.incoming.count} fatura`),
+    kpi('Kesilmeyi bekleyen', s.kpi.waitingToIssue, 'taslaktan kaydedilmiş, numarası yok'),
+    kpi('Gönderimde', s.kpi.inProgress, 'kuyrukta veya alıcıya yolda'),
+
+    card('Giden belgeler · durum', bars(s.outgoingByStatus, T.document)),
+    card('Gelen belgeler · durum', bars(s.incomingByStatus, T.document)),
+    card('Mutabakatlar · durum', bars(s.reconciliation.byStatus, T.reconciliation)
+      + (s.reconciliation.disputedTotal ? `<div class="sub" style="margin-top:8px;color:var(--c1)">İtirazlı fark toplamı: ${money(s.reconciliation.disputedTotal)}</div>` : '')),
+
+    card('Cevap bekleyen gelen faturalar (8 gün kuralı)', table(
+      [{ t: 'Belge' }, { t: 'Tedarikçi' }, { t: 'Tutar', r: 1 }, { t: 'Kalan süre', r: 1 }],
+      a.awaitingResponse.map((d) => [docLink(d), esc(d.partnerName), money(d.payableAmount),
+        `<span class="tag" style="background:${color(d.daysLeft <= 2 ? 1 : d.daysLeft <= 4 ? 2 : 5)}">${d.daysLeft} gün</span>`])
+    ), 'wide'),
+
+    card('Hata alan giden belgeler', table(
+      [{ t: 'Belge' }, { t: 'Muhatap' }, { t: 'Hata' }, { t: 'Sonraki deneme', r: 1 }],
+      a.failed.map((d) => [docLink(d), esc(d.partnerName), esc(d.reason),
+        d.nextAttemptAt ? new Date(d.nextAttemptAt).toLocaleTimeString('tr-TR') : 'elle denenmeli'])
+    ), 'wide'),
+
+    card('Tutar kontrolünden geçemeyen gelen faturalar', table(
+      [{ t: 'Belge' }, { t: 'Tedarikçi' }, { t: 'Uyarı' }],
+      a.amountWarnings.map((d) => [docLink(d), esc(d.partnerName), esc(d.note)])
+    ), 'wide'),
+
+    card('İtiraz edilen mutabakatlar', table(
+      [{ t: 'Muhatap' }, { t: 'Açıklama' }, { t: 'Fark', r: 1 }],
+      s.reconciliation.disputed.map((r) => [reconLink(r), esc(r.reason), money(r.difference)])
+    ), 'wide')
+  ].join('');
+
+  document.getElementById('meta').textContent =
+    `Güncellendi: ${new Date(s.generatedAt).toLocaleTimeString('tr-TR')} · her 10 saniyede yenilenir`;
+}
+
+// ----- Veri -----
+async function load() {
+  try {
+    // Oturum yoksa tarayıcı kullanıcı adı/şifre sorar (mocked auth: ayse, şifre boş)
+    const res = await fetch('/dashboard/summary()', { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    const { value } = await res.json();
+    render(JSON.parse(value));
+  } catch (e) {
+    document.getElementById('main').innerHTML = `<div class="error">Panel yüklenemedi: ${esc(e.message)}</div>`;
+  }
+}
+
+load();
+setInterval(load, 10000);
+</script>
+</body>
+</html>
