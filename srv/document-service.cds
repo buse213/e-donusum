@@ -1,4 +1,5 @@
 using { edonusum as db } from '../db/schema';
+using from '../db/codes';
 
 // Roller:
 //   Viewer     : her şeyi görür
@@ -71,6 +72,11 @@ service DocumentService @(path: '/edoc', requires: 'authenticated-user') {
   entity NumberRanges as projection on db.NumberRanges;
 
   @readonly entity UnitCodes as projection on db.UnitCodes;
+
+  // Kod -> Türkçe ad/renk tabloları
+  @readonly entity DocumentStatusTexts as projection on db.DocumentStatusTexts;
+  @readonly entity DirectionTexts      as projection on db.DirectionTexts;
+  @readonly entity DocumentTypeTexts   as projection on db.DocumentTypeTexts;
 
   // Açılır listeler için taslaksız, salt okunur kopyalar
   @readonly @cds.redirection.target: false

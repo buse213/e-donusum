@@ -4,12 +4,17 @@ using ReconciliationService as srv from './reconciliation-service';
 //  MUHATAPLAR (açılır liste)
 // =====================================================================
 annotate srv.Partners with @cds.odata.valuelist;
+
 annotate srv.Partners with {
   ID        @UI.Hidden;
   name      @title: 'Ünvan';
   taxNumber @title: 'VKN / TCKN';
   city      @title: 'İl';
 };
+
+// Kod tabloları: açılır listede kod yerine Türkçe ad görünsün
+annotate srv.ReconStatusTexts with { code @title: 'Durum'       @Common.Text: name @Common.TextArrangement: #TextOnly; };
+annotate srv.BalanceSideTexts with { code @title: 'Bakiye Yönü' @Common.Text: name @Common.TextArrangement: #TextOnly; };
 
 // =====================================================================
 //  MUTABAKATLAR
@@ -18,13 +23,19 @@ annotate srv.Reconciliations with {
   partner        @title: 'Muhatap'
                  @Common.Text: partner.name @Common.TextArrangement: #TextOnly;
   asOfDate       @title: 'Mutabakat Tarihi';
-  status         @title: 'Durum';
+  status         @title: 'Durum'
+                 @Common.Text: statusInfo.name @Common.TextArrangement: #TextOnly
+                 @Common.ValueListWithFixedValues
+                 @Common.ValueList: { CollectionPath: 'ReconStatusTexts', Parameters: [
+                   { $Type: 'Common.ValueListParameterInOut', LocalDataProperty: status, ValueListProperty: 'code' }
+                 ]};
   salesTotal     @title: 'Satışlarımız';
   salesCount     @title: 'Satış Faturası Adedi';
   purchaseTotal  @title: 'Alışlarımız';
   purchaseCount  @title: 'Alış Faturası Adedi';
   balance        @title: 'Bakiye';
-  side           @title: 'Bakiye Yönü';
+  side           @title: 'Bakiye Yönü'
+                 @Common.Text: sideInfo.name @Common.TextArrangement: #TextOnly;
   letterText     @title: 'Mektup Metni'   @UI.MultiLineText;
   referenceId    @title: 'Referans No';
   sentAt         @title: 'Gönderim Zamanı';
@@ -50,11 +61,11 @@ annotate srv.Reconciliations with @(
     { $Type: 'UI.DataFieldForAction', Action: 'ReconciliationService.checkResponse',        Label: 'Cevabı Sorgula' },
     { $Type: 'UI.DataFieldForAction', Action: 'ReconciliationService.recalculate',          Label: 'Yeniden Hesapla' },
     { $Type: 'UI.DataFieldForAction', Action: 'ReconciliationService.cancelReconciliation', Label: 'İptal Et' },
-    { Value: partner_ID },
-    { Value: asOfDate },
-    { Value: balance },
+    { Value: partner_ID, ![@UI.Importance]: #High },
+    { Value: status,     ![@UI.Importance]: #High, Criticality: statusInfo.criticality },
+    { Value: balance,    ![@UI.Importance]: #High },
     { Value: side },
-    { Value: status },
+    { Value: asOfDate },
     { Value: partnerBalance },
     { Value: difference }
   ],
@@ -64,7 +75,7 @@ annotate srv.Reconciliations with @(
     { $Type: 'UI.ReferenceFacet', Target: '@UI.DataPoint#status' }
   ],
   UI.DataPoint #balance: { Value: balance, Title: 'Bakiye' },
-  UI.DataPoint #status:  { Value: status,  Title: 'Durum' },
+  UI.DataPoint #status:  { Value: status,  Title: 'Durum', Criticality: statusInfo.criticality },
 
   UI.Identification: [
     { $Type: 'UI.DataFieldForAction', Action: 'ReconciliationService.sendLetter',           Label: 'Gönder' },
@@ -87,7 +98,7 @@ annotate srv.Reconciliations with @(
     { Value: letterText }
   ]},
   UI.FieldGroup #Response: { Data: [
-    { Value: status },
+    { Value: status, Criticality: statusInfo.criticality },
     { Value: referenceId },
     { Value: sentAt },
     { Value: respondedAt },
@@ -110,7 +121,7 @@ annotate srv.Reconciliations actions {
     Core.OperationAvailable: { $edmJson: { $Eq: [ { $Path: 'in/status' }, 'New' ] } },
     Common.SideEffects: {
       TargetProperties: [ 'in/status', 'in/referenceId', 'in/sentAt' ],
-      TargetEntities  : [ 'in/history' ]
+      TargetEntities  : [ 'in/history', 'in/statusInfo' ]
     }
   )
   sendLetter;
@@ -119,7 +130,7 @@ annotate srv.Reconciliations actions {
     Core.OperationAvailable: { $edmJson: { $Eq: [ { $Path: 'in/status' }, 'Sent' ] } },
     Common.SideEffects: {
       TargetProperties: [ 'in/status', 'in/respondedAt', 'in/partnerBalance', 'in/difference', 'in/statusReason' ],
-      TargetEntities  : [ 'in/history' ]
+      TargetEntities  : [ 'in/history', 'in/statusInfo' ]
     }
   )
   checkResponse;
@@ -129,7 +140,7 @@ annotate srv.Reconciliations actions {
     Common.SideEffects: {
       TargetProperties: [ 'in/salesTotal', 'in/salesCount', 'in/purchaseTotal', 'in/purchaseCount',
                           'in/balance', 'in/side', 'in/letterText' ],
-      TargetEntities  : [ 'in/history' ]
+      TargetEntities  : [ 'in/history', 'in/sideInfo' ]
     }
   )
   recalculate;
@@ -141,7 +152,7 @@ annotate srv.Reconciliations actions {
     ]}},
     Common.SideEffects: {
       TargetProperties: [ 'in/status', 'in/statusReason' ],
-      TargetEntities  : [ 'in/history' ]
+      TargetEntities  : [ 'in/history', 'in/statusInfo' ]
     }
   )
   cancelReconciliation(reason @title: 'İptal Gerekçesi' @UI.MultiLineText);

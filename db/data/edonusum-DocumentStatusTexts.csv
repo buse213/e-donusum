@@ -1,0 +1,9 @@
+code;name;criticality
+New;Yeni;0
+Queued;Kuyrukta;2
+Sent;Gönderildi;5
+Delivered;Teslim Edildi;5
+Accepted;Kabul Edildi;3
+Rejected;Reddedildi;1
+Failed;Hata;1
+Cancelled;İptal Edildi;0

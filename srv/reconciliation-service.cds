@@ -1,5 +1,6 @@
 using { edonusum as db } from '../db/schema';
 using from '../db/reconciliation';
+using from '../db/codes';
 
 // e-Mutabakat servisi: muhataplarla cari hesap bakiyesini karşılıklı teyit etme
 service ReconciliationService @(path: '/recon', requires: 'authenticated-user') {
@@ -23,6 +24,10 @@ service ReconciliationService @(path: '/recon', requires: 'authenticated-user') 
   };
 
   @readonly entity ReconHistory as projection on db.ReconHistory;
+
+  // Kod -> Türkçe ad/renk tabloları
+  @readonly entity ReconStatusTexts as projection on db.ReconStatusTexts;
+  @readonly entity BalanceSideTexts as projection on db.BalanceSideTexts;
 
   // Muhataplar: sadece okunur, filtre ve açılır liste için
   @readonly

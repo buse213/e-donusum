@@ -1,0 +1,7 @@
+code;name;criticality
+New;Yeni;0
+Sent;Gönderildi;5
+Agreed;Mutabık;3
+Disagreed;İtiraz Edildi;1
+NoResponse;Cevapsız;2
+Cancelled;İptal Edildi;0
