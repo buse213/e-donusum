@@ -44,6 +44,11 @@ extend Documents with {
   statusInfo    : Association to DocumentStatusTexts on statusInfo.code    = status;
   directionInfo : Association to DirectionTexts      on directionInfo.code = direction;
   typeInfo      : Association to DocumentTypeTexts   on typeInfo.code      = documentType;
+
+  // XML'den üretilen okunabilir fatura görünümü (tarayıcıda sayfa olarak açılır)
+  htmlContent   : LargeBinary
+                  @Core.MediaType: 'text/html'
+                  @Core.ContentDisposition: { Filename: documentNo, Type: 'inline' };
 }
 
 extend Reconciliations with {

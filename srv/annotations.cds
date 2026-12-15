@@ -64,6 +64,7 @@ annotate srv.Documents with {
   nextAttemptAt       @title: 'Sonraki Deneme'    @Common.FieldControl: #ReadOnly;
   verificationNote    @title: 'Tutar Kontrolü'    @Common.FieldControl: #ReadOnly;
   xmlContent          @title: 'UBL-TR XML'        @Common.FieldControl: #ReadOnly;
+  htmlContent         @title: 'Fatura Görünümü'   @Common.FieldControl: #ReadOnly;
   despatchDate        @title: 'Sevk Tarihi';
   plateNumber         @title: 'Araç Plakası';
   driverName          @title: 'Sürücü';
@@ -138,6 +139,7 @@ annotate srv.Documents with @(
     { Value: documentNo },
     { Value: ettn },
     { Value: issuedAt },
+    { Value: htmlContent },
     { Value: xmlContent },
     { Value: deliveredAt },
     { Value: status, Criticality: statusInfo.criticality },

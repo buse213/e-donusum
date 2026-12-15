@@ -7,6 +7,7 @@ const { transition } = require('./lib/status-machine');
 const { nextRetryAt } = require('./lib/backoff');
 const { parseInvoice } = require('./lib/ubl-inspect');
 const { buildApplicationResponse } = require('./lib/app-response');
+const { renderInvoiceHtml } = require('./lib/invoice-html');
 
 const retryConfig = () => cds.env.edonusum?.jobs?.retry || {};
 const LOG = cds.log('documents');
@@ -78,7 +79,7 @@ module.exports = class DocumentService extends cds.ApplicationService {
       Object.assign(d, {
         status: 'New', documentNo: null, xmlContent: null, issuedAt: null,
         deliveredAt: null, statusReason: null, envelopeId: null, direction: 'Outgoing',
-        retryCount: 0, nextAttemptAt: null, verificationNote: null
+        retryCount: 0, nextAttemptAt: null, verificationNote: null, htmlContent: null
       });
 
       // Zorunlu alanlar: hepsini birden kontrol et, kullanıcı tüm eksikleri tek seferde görsün
@@ -222,8 +223,15 @@ module.exports = class DocumentService extends cds.ApplicationService {
           return req.reject(400, `XML üretilemedi: ${e.message}`);
         }
 
+        // Görünüm, veritabanındaki kayıttan değil, GÖNDERİLEN XML'den üretilir:
+        // ekranda gördüğün, alıcıya giden belgeyle birebir aynıdır
+        const html = renderInvoiceHtml(parseInvoice(xml));
+
         await UPDATE(db.NumberRanges, range.ID).with({ lastNumber: range.lastNumber + 1 });
-        return { documentNo, xmlContent: Buffer.from(xml, 'utf8'), issuedAt: new Date().toISOString() };
+        return {
+          documentNo, issuedAt: new Date().toISOString(),
+          xmlContent: Buffer.from(xml, 'utf8'), htmlContent: Buffer.from(html, 'utf8')
+        };
       }
     }));
 
@@ -388,6 +396,7 @@ module.exports = class DocumentService extends cds.ApplicationService {
           issueDate: p.issueDate, partner_ID: partner.ID, currency: p.currency || 'TRY',
           exchangeRate: p.exchangeRate, note: p.note, deliveredAt: inc.receivedAt, verificationNote,
           ...p.totals, xmlContent: Buffer.from(inc.xml, 'utf8'),
+          htmlContent: Buffer.from(renderInvoiceHtml(p), 'utf8'),
           items: p.items.map(({ lineNo, description, quantity, unit_code, unitPrice, discountRate,
                                 discountAmount, lineExtensionAmount, vatRate, vatAmount }) =>
             ({ lineNo, description, quantity, unit_code, unitPrice, discountRate,
